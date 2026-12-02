@@ -1,3 +1,3 @@
 # 抽检立项原型
 
-[当前版本 V2.69](https://hxiaoling296-ctrl.github.io/sampling-inspection-prototype/)
+[当前版本 V2.70](https://hxiaoling296-ctrl.github.io/sampling-inspection-prototype/)
