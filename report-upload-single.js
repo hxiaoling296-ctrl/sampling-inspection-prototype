@@ -81,7 +81,7 @@ async function confirmReportUpload(taskId,subId){
   if(!changes.length){error.textContent='请选择报告文件或修改现有报告';return;}
   const historicalIds=new Set(tasks.flatMap(task=>task.subs.flatMap(sub=>(sub.reportReturnHistory||[]).map(entry=>entry.report?.id).filter(Boolean))));
   try{await saveReportBlobs(blobs);}catch(e){error.textContent='报告文件保存失败，请检查浏览器存储空间';return;}
-  changes.forEach(({s,next,status})=>{s.reportFiles=next?[next]:[];s.reportStatus=status;s.reportIssued=!!next;s.acceptanceStatus=status;});
+  changes.forEach(({s,next,status})=>{const previous=s.reportFiles?.[0];if((previous?.id??previous?.name??null)!==(next?.id??next?.name??null))clearProjectReviewMarks(s);s.reportFiles=next?[next]:[];s.reportStatus=status;s.reportIssued=!!next;s.acceptanceStatus=status;});
   save();removeReportBlobs(removed.filter(id=>!historicalIds.has(id))).catch(()=>{});
   closeModal();if(view==='detail')renderDetail();else searchList();toast('报告已保存');
 }
