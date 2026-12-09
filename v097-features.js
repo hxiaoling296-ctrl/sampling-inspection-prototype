@@ -3,9 +3,6 @@ const PRODUCT_SPECIFICATIONS={
   SP002:[['榴莲披萨 1 盒',''],['芝士榴莲披萨 1 盒','']],
   SP003:[['原味 1 箱',''],['无糖原味 1 箱','']]
 };
-const PRODUCT_BROADCAST_DATES={SP001:['2026-11-14','2026-11-19','2026-11-28'],SP002:['2026-11-18','2026-12-03'],SP003:['2026-11-22','2026-12-06']};
-function nearestFutureBroadcastDate(t,today=new Date().toLocaleDateString('sv-SE')){const dates=Array.isArray(t.broadcastDates)?t.broadcastDates:PRODUCT_BROADCAST_DATES[t.code]||[];return dates.filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&date>today).sort()[0]||'';}
-function broadcastDateHTML(t){const date=nearestFutureBroadcastDate(t);return date?`${esc(date)}与辉同行`:'<span class="muted">—</span>';}
 function productSpecifications(t){return Array.isArray(t.productSpecifications)?t.productSpecifications:PRODUCT_SPECIFICATIONS[t.code]||[[(t.name||t.code)+' 1 件','']];}
 function productSpecificationsHTML(t,editable=false,title='商品售卖规格和赠品信息',rows=productSpecifications(t)){return `<div class="product-specifications"><div class="product-specifications-header"><h3>${esc(title)}</h3>${editable?'<button type="button" onclick="refreshProductSpecifications()">更新</button>':''}</div><div class="tablewrap"><table><thead><tr><th>序号</th><th>商品规格</th><th>赠品规格</th></tr></thead><tbody>${rows.map(([spec,gift],i)=>`<tr><td>${i+1}</td><td>${esc(spec)}</td><td>${esc(gift)}</td></tr>`).join('')||'<tr><td colspan="3">暂无规格信息</td></tr>'}</tbody></table></div></div>`;}
 function reviewDateText(value){return value?new Date(value).toLocaleDateString('sv-SE'):'';}

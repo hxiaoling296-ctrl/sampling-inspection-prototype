@@ -8,8 +8,6 @@ function invoiceTaxNumberOf(item){return String(item?.invoiceEmail||'');}
 function invoiceComplete(item){return !!invoiceTitleOf(item).trim()&&!!invoiceTaxNumberOf(item).trim();}
 function invoiceLengthValid(merchantInfo,email){return merchantInfo.length<=200&&email.length<=200;}
 function invoiceInputValues(prefix){return {title:document.getElementById(prefix+'-title')?.value.trim()||'',taxNumber:document.getElementById(prefix+'-tax-number')?.value.trim()||''};}
-function invoiceInputComplete(prefix){const value=invoiceInputValues(prefix);return !!value.title&&!!value.taxNumber;}
-function parseInvoiceText(value){const raw=String(value||'').trim(),index=Math.max(...['；',';','|','｜','\n'].map(mark=>raw.lastIndexOf(mark)));return {title:index<0?raw:raw.slice(0,index).trim(),taxNumber:index<0?'':raw.slice(index+1).trim()};}
 function setInvoiceFields(item,merchantInfo,email){
   item.invoiceMerchantInfo=String(merchantInfo||'').trim();
   item.invoiceEmail=String(email||'').trim();
