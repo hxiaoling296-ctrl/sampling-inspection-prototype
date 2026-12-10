@@ -2,7 +2,7 @@ const CANCELED_DETECTION_STATUS='取消检测';
 function isCanceledDetection(s){return s?.acceptanceStatus===CANCELED_DETECTION_STATUS;}
 function canCancelDetection(t,s){return !!(t&&s&&isActiveSub(t,s)&&!s.reportIssued&&!s.reportStatus&&!(s.reportFiles||[]).length&&s.acceptanceStatus==='核样中'&&['核样中','已进单'].includes(t.status));}
 function canRestoreDetection(t,s){return !!(t&&s&&isActiveSub(t,s)&&isCanceledDetection(s)&&['待采样','核样中','已进单'].includes(t.status));}
-function canRecheckRestoredSub(t,s){return !!(t&&s&&t.status==='已进单'&&isActiveSub(t,s)&&!isCanceledDetection(s)&&s.acceptanceStatus==='核样中'&&!s.reportIssued);}
+function canRecheckRestoredSub(t,s){return !!(t&&s&&t.status==='已进单'&&isActiveSub(t,s)&&s.acceptanceStatus==='核样中');}
 function canUploadReportSub(s){return !!s&&!isCanceledDetection(s)&&s.acceptanceStatus!=='核样中'&&!isReviewed(s);}
 function detectionActionHTML(t,s){return `${canCancelDetection(t,s)?`<button class="link" onclick="openCancelDetection('${t.id}','${s.id}')">取消检测</button>`:''}${canRestoreDetection(t,s)?`<button class="link" onclick="openRestoreDetection('${t.id}','${s.id}')">恢复检测</button>`:''}${['确认接单中','已进单','待审核'].includes(tabFilter)&&canRecheckRestoredSub(t,s)?`<button class="link" onclick="openRestoredSubCheck('${t.id}','${s.id}')">核样成功</button>`:''}`;}
 function cancelDetectionNoteHTML(s){return s.cancelDetectionRemark?`<div class="cancel-detection-note"><strong>取消检测备注</strong><span>${esc(s.cancelDetectionRemark)}</span></div>`:'';}

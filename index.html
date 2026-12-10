@@ -81,7 +81,7 @@
 <div><dt>接单</dt><dd>点击确认接单并确认后，主任务与参与派单的子任务进入待采样。拒绝接单后进入接单失败，可重新派单。</dd></div>
 <div><dt>采样</dt><dd>采样成功时填写金额，可补充服务费、备注和订单图片。金额和服务费为非负金额，图片最多10张。通标、广检、华测、天祥、长春海关的默认服务费比例为6%，欧陆为8%，超过对应比例时标红。采样失败返回待接单。</dd></div>
 <div><dt>核样与进单</dt><dd>核样成功时逐个子任务填写样品量及寄样地址，选择进入已进单或保持核样中。进单的子任务须填写计划出具报告日期。采样金额大于0时须有订单图片，弹窗可查看已有图片。核样失败可保持核样中或退回待采样，退回时清空采样信息。</dd></div>
-<div><dt>退回核样</dt><dd>在已进单页，已进单和逾期未出报告的子任务可退回。二次确认后进入核样中并清空该子任务的计划出具报告日期。若其他子任务已进单或处于后续状态，主任务保持已进单，否则回到核样中。点击取消关闭弹窗并保留原数据。</dd></div>
+<div><dt>退回核样</dt><dd>在已进单页，已进单和逾期未出报告的子任务可退回。二次确认后进入核样中，清空计划出具报告日期，并保留已有报告。若其他子任务已进单或处于后续状态，主任务保持已进单，否则回到核样中。点击取消关闭弹窗并保留原数据。</dd></div>
 <div><dt>取消检测与异常结束</dt><dd>未上传报告的核样中子任务可取消检测，取消备注必填且最多200字。恢复检测后回到核样中并清空取消备注。取消检测的子任务不参与报告上传、待出报告计数与结算。待采样、核样中，或已进单但无子任务处于已进单及后续状态的任务，可在全部任务填写异常原因后结束并进入结算。</dd></div>
 </dl></section>
 <section class="note-section"><h3>任务详情与检测项目</h3><dl>
@@ -151,13 +151,13 @@ function dispatcherLabel(t){return esc(t.dispatcher||'');}
 function expectedDeadlineAt(days,base=new Date()){const due=new Date(base.getFullYear(),base.getMonth(),base.getDate()+days,23,59,59,999);return Number.isFinite(due.getTime())?due.toISOString():'';}
 function entryDateHTML(t){if(!t.enteredAt)return '<span class="muted">—</span>';const date=new Date(t.enteredAt);return Number.isFinite(date.getTime())?`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`:'<span class="muted">—</span>';}
 function hasEnteredOrderSub(t,s){
-  if(!isActiveSub(t,s)||isCanceledDetection(s))return false;
+  if(!isActiveSub(t,s)||isCanceledDetection(s)||s.acceptanceStatus==='核样中')return false;
   if(['已进单','逾期未出报告'].includes(s.acceptanceStatus)||s.reportIssued||s.reportStatus||s.reportFiles?.length)return true;
   return t.status==='已进单'&&subtaskDisplayStatus(t,s)==='已进单';
 }
 function syncMainOrderStatus(t){if(!t||!['核样中','已进单'].includes(t.status))return;const active=activeOrderSubs(t).filter(s=>!isCanceledDetection(s));if(!active.length)return;const entered=active.some(s=>hasEnteredOrderSub(t,s));t.status=entered?'已进单':'核样中';if(entered){if(!t.enteredAt)t.enteredAt=new Date().toISOString();}else delete t.enteredAt;}
 function canReturnToSampleCheck(t,s){
-  if(t?.status!=='已进单'||!s||!isActiveSub(t,s)||s.reportIssued||s.reportFiles?.length)return false;
+  if(t?.status!=='已进单'||!s||!isActiveSub(t,s))return false;
   return ['已进单','逾期未出报告'].includes(subtaskDisplayStatus(t,s));
 }
 function localDateValue(value){if(!value)return '';const date=new Date(value);return Number.isFinite(date.getTime())?`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`:'';}

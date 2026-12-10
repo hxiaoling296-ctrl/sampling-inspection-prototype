@@ -24,7 +24,7 @@ function readSampleCheckChoices(t,error,prefix='sample-check'){
 function applySampleCheckChoices(t,choices,now=new Date()){
   saveExpectedDays(t,choices.dates,now);
   t.subs.forEach(s=>{
-    if(!isActiveSub(t,s)||isCanceledDetection(s)||s.reportIssued)return;
+    if(!isActiveSub(t,s)||isCanceledDetection(s)||(s.reportIssued&&s.acceptanceStatus!=='核样中'))return;
     s.acceptanceStatus=choices.statuses.get(s.id);
     const sample=choices.samples?.get(s.id);
     if(sample){s.sampleQuantity=sample.quantity;s.shippingAddress=sample.address;}
