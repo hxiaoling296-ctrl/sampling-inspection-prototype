@@ -8,7 +8,7 @@ function hydrateDetailImageThumbnails(){hydrateImageThumbnails('detail','#main-t
 function hydrateModalImageThumbnails(){hydrateImageThumbnails('modal','#modal img[data-detail-image-id]');}
 function samplingOrderImagesHTML(t){
   const images=t.samplingOrderImages||[];
-  return `<div><label>采样订单图片</label>${images.length?detailImageThumbnailsHTML(t,images,'previewSamplingOrderImage'):''}${canEditSamplingDetails(t)?'<button onclick="openSamplingImagesEdit()">更新图片</button>':''}</div>`;
+  return `<div><label>采样订单图片</label>${images.length?detailImageThumbnailsHTML(t,images,'previewSamplingOrderImage'):''}${canEditSamplingDetails(t)?'<button onclick="openSamplingImagesEdit()">上传图片</button>':''}</div>`;
 }
 function samplingImageInputHTML(){
   return `<label class="label" for="sampling-order-images">采样订单图片（最多10张）</label><input id="sampling-order-images" type="file" accept="image/*" multiple onchange="updateSamplingImageSelection()"><small id="sampling-image-selection">未选择图片</small>`;
