@@ -35,7 +35,7 @@ function validateImport(rows){
   for(const r of rows){
     const line='第'+r.line+'行：';
     for(const field of ['主任务单号','主任务状态','检测机构','采样金额','子任务单号','立项SKU','立项要求分类','检测项目','项目类型','机构参考报价','机构实际报价'])if(!r[field])errors.push(line+'请填写'+field);
-    const t=tasks.find(item=>item.id===r['主任务单号']);
+    const t=tasks.find(item=>item.id===r['主任务单号']&&(portalMode!=='agency'||agencyTaskVisible(item)));
     const sub=t?.subs.find(item=>item.id===r['子任务单号']);
     if(!t||!['待接单','待采样','核样中'].includes(t.status)){errors.push(line+'主任务不存在或不在确认接单中');continue;}
     if(!sub){errors.push(line+'子任务不属于该主任务');continue;}
