@@ -19,8 +19,8 @@ async function confirmBatchReportUpload(){
   const invalid=matched.filter(({row,target})=>!target||counts.get(target.s.id)>1||!isActiveSub(target.t,target.s)||!canUploadReportSub(target.s)||isReviewed(target.s)||batchReportReviewLocked(target.t,target.s)||(target.s.reportFiles||[]).length||!row.stem.trim()||/[\\/]/.test(row.stem));
   if(invalid.length){error.textContent=`有文件不符合要求、文件名：${[...new Set(invalid.map(({row})=>row.file.name))].join('、')}。请检查后提交。`;return;}
   if(!status){error.textContent='请选择子任务状态';return;}
-  const changes=[];
+  const changes=[],uploadedBy=taskOperationActor();
   for(const {row,target:{t,s}} of matched){if(row.remark.trim().length>200){error.textContent='报告备注最多输入200字';return;}changes.push({t,s,file:row.file,name:row.file.name,remark:row.remark.trim(),id:newReportId()});}
   try{await saveReportBlobs(changes.map(c=>({id:c.id,file:c.file})));}catch(e){error.textContent='报告文件保存失败，请检查浏览器存储空间';return;}
-  changes.forEach(({s,file,name,remark,id})=>{s.reportFiles=[{id,name,size:file.size,type:file.type,remark}];s.reportStatus=status;s.reportIssued=true;s.acceptanceStatus=status;});save();batchReportFiles=[];closeModal();searchList();toast(`已为 ${changes.length} 个子任务上传报告`);
+  changes.forEach(({s,file,name,remark,id})=>{s.reportFiles=[{id,name,size:file.size,type:file.type,remark,uploadedBy}];s.reportStatus=status;s.reportIssued=true;s.acceptanceStatus=status;});save();batchReportFiles=[];closeModal();searchList();toast(`已为 ${changes.length} 个子任务上传报告`);
 }

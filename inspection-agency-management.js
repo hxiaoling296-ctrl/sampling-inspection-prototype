@@ -32,15 +32,15 @@ function renderInspectionAgencies(){
   const tabs=['食品','日用'].map(label=>'<button type="button" class="'+(category===label?'selected':'')+'" data-category="'+label+'" onclick="showInspectionAgencies(this.dataset.category)">'+label+'</button>').join('');
   const rows=page.rows.map(agency=>{
     const attr=' data-agency="'+esc(agency)+'"';
-    const admins=inspectionAgencyAdmins(agency,category).map(admin=>'<div>'+esc(admin.name)+' · '+esc(admin.phone)+' <button type="button" class="link"'+attr+' data-phone="'+esc(admin.phone)+'" onclick="openInspectionAgencyAdmin(this.dataset.agency,this.dataset.phone)">编辑</button></div>').join('');
+    const admins=inspectionAgencyAdmins(agency,category).map(admin=>'<div>'+esc(admin.name)+' · '+esc(admin.phone)+' <button type="button" class="link"'+attr+' data-phone="'+esc(admin.phone)+'" onclick="openInspectionAgencyAdmin(this.dataset.agency,this.dataset.phone)">编辑</button> <button type="button" class="link"'+attr+' data-phone="'+esc(admin.phone)+'" onclick="openInspectionAgencyAdminDelete(this.dataset.agency,this.dataset.phone)">删除</button></div>').join('');
     return '<tr><td>'+esc(category+'-'+agency)+'</td><td>'+esc(agencyCatalogDiscountLabel(agencyCatalogDiscount(agency,category)*10))+'</td><td>'+admins+'</td><td><div class="actions project-review-actions"><button type="button" class="link"'+attr+' onclick="openInspectionAgencyDiscount(this.dataset.agency)">编辑合同折扣</button><button type="button" class="link"'+attr+' onclick="openInspectionAgencyAdmin(this.dataset.agency)">新增管理员</button></div></td></tr>';
   }).join('');
   document.getElementById('app').innerHTML='<h1>抽检机构管理</h1><form class="project-management-filters" onsubmit="filterInspectionAgencies(event)"><label>机构名称<input name="query" value="'+esc(inspectionAgencyQuery)+'" placeholder="输入机构名称"></label><button class="primary">查询</button><button type="button" onclick="resetInspectionAgencies()">重置</button></form><div class="tabs">'+tabs+'</div><div class="tablewrap"><table class="project-management-table"><thead><tr><th scope="col">抽检机构</th><th scope="col">合同折扣</th><th scope="col">机构管理员</th><th scope="col">操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="4" class="empty">暂无符合条件的机构</td></tr>')+'</tbody></table></div>'+page.footer;
 }
 
-function inspectionAgencyDialog(agency,title,fields,handler){
+function inspectionAgencyDialog(agency,title,fields,handler,confirmLabel='保存'){
   const category=inspectionAgencyCategory;
-  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="inspection-agency-title" style="width:500px"><div class="dialoghead"><h2 id="inspection-agency-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><form class="agency-project-dialog-form" onsubmit="'+handler+'"><div class="dialogbody"><p>'+esc(category+'-'+agency)+'</p><input type="hidden" name="agency" value="'+esc(agency)+'"><input type="hidden" name="category" value="'+category+'">'+fields+'<p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">保存</button></div></form></section></div>';
+  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="inspection-agency-title" style="width:500px"><div class="dialoghead"><h2 id="inspection-agency-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><form class="agency-project-dialog-form" onsubmit="'+handler+'"><div class="dialogbody"><p>'+esc(category+'-'+agency)+'</p><input type="hidden" name="agency" value="'+esc(agency)+'"><input type="hidden" name="category" value="'+category+'">'+fields+'<p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">'+confirmLabel+'</button></div></form></section></div>';
 }
 function canEditInspectionAgency(agency,category){
   return portalMode==='business'&&view==='inspection-agencies'&&category===inspectionAgencyCategory&&inspectionAgencyNames(category).includes(agency);
@@ -106,4 +106,31 @@ function saveInspectionAgencyAdmin(event){
     try{sessionStorage.setItem(agencySessionKey,phone);}catch(error){}
   }
   closeModal();renderInspectionAgencies();toast('机构管理员已保存');
+}
+
+function openInspectionAgencyAdminDelete(agency,phone){
+  const category=inspectionAgencyCategory;
+  if(!canEditInspectionAgency(agency,category))return;
+  const admin=inspectionAgencyAdmins(agency,category).find(member=>member.phone===phone);
+  if(!admin)return;
+  inspectionAgencyDialog(agency,'删除机构管理员','<p>确定删除「'+esc(admin.name)+'」？删除后该管理员无法登录。</p><input type="hidden" name="phone" value="'+esc(phone)+'">','deleteInspectionAgencyAdmin(event)','确认删除');
+}
+function deleteInspectionAgencyAdmin(event){
+  event.preventDefault();
+  const data=new FormData(event.currentTarget);
+  const agency=data.get('agency'),category=data.get('category'),phone=data.get('phone');
+  if(!canEditInspectionAgency(agency,category))return;
+  const admin=inspectionAgencyAdmins(agency,category).find(member=>member.phone===phone);
+  if(!admin)return;
+  const previous=admin.status;
+  admin.status='deleted';
+  if(!persistAgencyDirectory()){
+    if(previous===undefined)delete admin.status;else admin.status=previous;
+    return;
+  }
+  if(agencyPhone===phone){
+    agencyPhone='';
+    try{sessionStorage.removeItem(agencySessionKey);}catch(error){}
+  }
+  closeModal();renderInspectionAgencies();toast('机构管理员已删除');
 }

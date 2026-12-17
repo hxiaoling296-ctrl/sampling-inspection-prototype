@@ -65,6 +65,7 @@ const agencyDemo=[
   ['华测检测认证集团股份有限公司','13800002001','13800002002']
 ];
 const platformAdmin={phone:'13800000001',name:'平台管理员 admin',role:'platform',rights:[]};
+const systemAgencyRole={name:'系统管理员',rights:new Set(agencyRightLabels.keys())};
 const agencyRoleNames={admin:'机构管理员',subadmin:'子管理员',member:'成员'};
 let agencyDirectory={};
 let agencyPhone='';
@@ -114,7 +115,7 @@ function agencyMemberRights({config,member}){
 }
 function agencyGranted(right){
   const identity=agencyIdentity();
-  return !!(identity&&(['admin','platform'].includes(identity.member.role)||agencyMemberRights(identity).includes(right)));
+  return !!(identity&&(['admin','platform'].includes(identity.member.role)?systemAgencyRole.rights.has(right):agencyMemberRights(identity).includes(right)));
 }
 function agencyAllowed(right){
   if(!agencyRightLabels.has(right))return false;
@@ -280,7 +281,12 @@ function showAgencyPermissions(selectedPhone=''){
   const roleOptions=Object.entries(agencyRoleNames).filter(([id])=>id==='member'||id==='subadmin'&&(platform||member.role==='admin')).map(([id,label])=>'<option value="'+id+'" '+(chosen?.role===id?'selected':'')+'>'+label+'</option>').join('');
   const roleOptionsHTML=assignableRoles.map(role=>'<option value="'+esc(role.id)+'"'+(chosen?.roleId===role.id?' selected':'')+'>'+esc(role.name)+'</option>').join('');
   const binding='<label>权限角色<select name="roleId" '+(chosen&&!chosen.roleId?'':'required')+'>'+((chosen&&!chosen.roleId)?'<option value="">沿用原有权限</option>':'<option value="">请选择角色</option>')+roleOptionsHTML+'</select></label>';
-  const roleSettings=manager&&member.role!=='subadmin'?'<section class="agency-card"><h2>角色设置</h2><div class="toolbar"><button type="button" class="primary" onclick="openAgencyRoleEditor()">新增角色</button></div><table><thead><tr><th>角色名称</th><th>操作</th></tr></thead><tbody>'+(roles.map(role=>'<tr><td>'+esc(role.name)+'</td><td><button type="button" class="link" data-role="'+esc(role.id)+'" onclick="openAgencyRoleEditor(this.dataset.role)">编辑权限</button></td></tr>').join('')||'<tr><td colspan="2" class="empty">暂无角色</td></tr>')+'</tbody></table></section>':'';
+  const systemRoleRow='<tr><td>'+systemAgencyRole.name+'</td><td>全部页面及操作权限</td></tr>';
+  const roleRows=roles.map(role=>{
+    const id=esc(role.id),bound=config.members.some(item=>item.roleId===role.id);
+    return '<tr><td>'+esc(role.name)+'</td><td><div class="actions project-review-actions"><button type="button" class="link" data-role="'+id+'" onclick="openAgencyRoleEditor(this.dataset.role)">编辑权限</button><button type="button" class="link" data-role="'+id+'" onclick="openAgencyRoleDelete(this.dataset.role)"'+(bound?' disabled title="角色已绑定成员"':'')+'>删除角色</button></div></td></tr>';
+  }).join('');
+  const roleSettings=manager&&member.role!=='subadmin'?'<section class="agency-card"><h2>角色设置</h2><div class="toolbar"><button type="button" class="primary" onclick="openAgencyRoleEditor()">新增角色</button></div><table><thead><tr><th>角色名称</th><th>操作</th></tr></thead><tbody>'+systemRoleRow+roleRows+'</tbody></table></section>':'';
   renderAgencyPage('permissions','<h1>权限管理</h1>'+agencyScopeHTML(identity)+adminTools+roleSettings+'<div class="agency-grid"><section class="agency-card"><h2>机构成员</h2><table><thead><tr><th>姓名</th><th>手机号</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>'+(list||'<tr><td class="empty" colspan="5">暂无机构成员</td></tr>')+'</tbody></table>'+page.footer+'</section>'+(chosen||canAdd?'<section class="agency-card"><h2>'+(chosen?'编辑成员':'添加登录成员')+'</h2><form class="agency-form" onsubmit="saveAgencyMember(event)">'+agencyField('姓名','name',chosen?.name,'maxlength="30" required')+agencyField('手机号','phone',chosen?.phone,'type="tel" inputmode="numeric" maxlength="11" required '+(chosen?'readonly':''))+'<label>成员类型<select name="role">'+roleOptions+'</select></label>'+binding+'<p class="error" role="alert"></p><div>'+(canSave?'<button class="primary">保存成员</button>':'')+' '+(canAdd?'<button type="button" onclick="showAgencyPermissions()">添加新成员</button>':'')+'</div></form></section>':'')+'</div>');
 }
 function canChangeAgencyMemberStatus(manager,member,restore){
@@ -327,12 +333,37 @@ function saveAgencyRole(event){
   const roles=config.roles||[],current=roles.find(item=>item.id===id&&item.category===category);
   if(id&&!current)return;
   if(!name||name.length>30){error.textContent='请输入不超过30字的角色名称';return;}
-  if(roles.some(item=>item.category===category&&item.name===name&&item.id!==id)){error.textContent='该品类下已存在同名角色';return;}
+  const normalizedName=name.normalize('NFKC').toLowerCase();
+  if(normalizedName===systemAgencyRole.name||roles.some(item=>item.id!==id&&item.name.trim().normalize('NFKC').toLowerCase()===normalizedName)){
+    error.textContent='已存在同名角色';return;
+  }
   const rights=[...new Set(data.getAll('right').filter(key=>agencyRightLabels.has(key)&&agencyGranted(key)))];
   const role={id:id||('role-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)),name,category,rights};
   config.roles=current?roles.map(item=>item.id===id?role:item):[...roles,role];
   if(!persistAgencyDirectory()){config.roles=roles;return;}
   showAgencyPermissions();toast('角色权限已保存');
+}
+function agencyRoleDeletion(id){
+  const identity=agencyManager();
+  if(agencyPage!=='permissions'||!identity||identity.member.role==='subadmin')return null;
+  const {config,category}=identity;
+  const role=config.roles?.find(item=>item.id===id&&item.category===category);
+  if(!role)return null;
+  if(config.members.some(item=>item.roleId===id)){toast('角色已绑定成员，无法删除');return null;}
+  return {config,role};
+}
+function openAgencyRoleDelete(id){
+  const target=agencyRoleDeletion(id);
+  if(!target)return;
+  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-role-delete-title" style="width:480px"><div class="dialoghead"><h2 id="agency-role-delete-title">删除角色</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>确认删除角色「'+esc(target.role.name)+'」？</p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button type="button" class="primary" data-role="'+esc(id)+'" onclick="confirmAgencyRoleDelete(this.dataset.role)">确认删除</button></div></section></div>';
+}
+function confirmAgencyRoleDelete(id){
+  const target=agencyRoleDeletion(id);
+  if(!target){closeModal();return;}
+  const {config,role}=target,previous=config.roles;
+  config.roles=previous.filter(item=>item!==role);
+  if(!persistAgencyDirectory()){config.roles=previous;return;}
+  closeModal();showAgencyPermissions();toast('角色已删除');
 }
 function openAgencyAdminEditor(createAgency){
   if(agencyPage!=='permissions'||agencyManager()?.member.role!=='platform')return;
@@ -400,10 +431,9 @@ function saveAgencyMember(event){
 let agencyProjectQuery='';
 let agencyProjectTab='all';
 const agencyProjectTabs=[['all','全部'],['pending','待审核'],['rejected','审核不通过']];
-function agencyProjectStatusMatches(project,tab){return tab==='all'||project.reviewStatus===tab;}
-function agencyProjectStatusTabs(rows,active,onClick,tabs=agencyProjectTabs){
+function agencyProjectStatusTabs(active,onClick,countFor,tabs=agencyProjectTabs){
   return tabs.map(([id,label])=>{
-    const count=rows.filter(({project})=>agencyProjectStatusMatches(project,id)).length;
+    const count=countFor(id);
     return '<button type="button" class="'+(id===active?'selected':'')+'" data-tab="'+id+'" onclick="'+onClick+'(this.dataset.tab)">'+label+'（'+count+'）</button>';
   }).join('');
 }
@@ -428,17 +458,18 @@ function showAgencyProjects(){
   const identity=agencyManagedIdentity();
   if(portalMode!=='agency'||!identity||!agencyAllowed('projects'))return;
   const {agency,config}=identity;
-  const rows=config.projects.filter(project=>agencyProjectCategory(agency,project)===identity.category&&project.name.toLowerCase().includes(agencyProjectQuery.toLowerCase())).map(project=>({agency,project}));
+  const rowsFor=tab=>agencyProjectListRows(agency,config,tab).filter(({project,base})=>!base?.deletedAt&&agencyProjectCategory(agency,project)===identity.category&&project.name.toLowerCase().includes(agencyProjectQuery.toLowerCase()));
   const tools=(agencyAllowed('projects:addProject')?'<button class="primary" type="button" onclick="openAgencyProjectEditor()">新增项目</button>':'')
     +(agencyAllowed('projects:importProject')?'<button type="button" onclick="openAgencyProjectImport()">批量导入项目</button>':'');
-  const tabs=agencyProjectStatusTabs(rows,agencyProjectTab,'showAgencyProjectStatus');
-  const page=managementPage(rows.filter(({project})=>agencyProjectStatusMatches(project,agencyProjectTab)),'agencyProjects',showAgencyProjects);
-  const table=agencyProjectTableHTML(page.rows,({project})=>{
-    const id=esc(project.id),locked=agencyProjectLocked(project);
+  const tabs=agencyProjectStatusTabs(agencyProjectTab,'showAgencyProjectStatus',tab=>rowsFor(tab).length);
+  const page=managementPage(rowsFor(agencyProjectTab),'agencyProjects',showAgencyProjects);
+  const table=agencyProjectTableHTML(page.rows,({project,flow,base})=>{
+    if(flow)return agencyAllowed('projects:editProject')?'<button type="button" class="link" data-id="'+esc(project.id)+'" data-flow="'+esc(flow.id)+'" onclick="openAgencyProjectEditor(this.dataset.id,this.dataset.flow)">查看审批</button>':'';
+    const id=esc(project.id),locked=agencyProjectLocked(base,config);
     const edit=agencyAllowed('projects:editProject')?'<button class="link" type="button" data-id="'+id+'" onclick="openAgencyProjectEditor(this.dataset.id)">'+(locked?'查看':'编辑')+'</button>':'';
-    const remove=agencyAllowed('projects:deleteProject')&&agencyProjectCanDelete(project)?'<button class="link" type="button" data-id="'+id+'" onclick="openAgencyProjectDelete(this.dataset.id)">删除</button>':'';
+    const remove=agencyAllowed('projects:deleteProject')&&agencyProjectCanDelete(base,config)?'<button class="link" type="button" data-id="'+id+'" onclick="openAgencyProjectDelete(this.dataset.id)">删除</button>':'';
     return '<div class="actions project-review-actions">'+edit+remove+'</div>';
-  });
+  },false,agencyProjectTab);
   renderAgencyPage('projects','<h1>机构项目</h1>'+agencyScopeHTML(identity)+'<form class="project-management-filters" onsubmit="searchAgencyProjects(event)"><label>项目名称<input name="projectName" value="'+esc(agencyProjectQuery)+'" placeholder="输入项目名称"></label><button class="primary">查询</button><button type="button" onclick="resetAgencyProjectSearch()">重置</button></form><div class="toolbar">'+tools+'</div><div class="tabs">'+tabs+'</div>'+table+page.footer);
 }
 function searchAgencyProjects(event){
@@ -454,7 +485,10 @@ function agencyProjectPageIdentity(permission){
   const identity=agencyManagedIdentity();
   return portalMode==='agency'&&view==='agency-page'&&agencyPage==='projects'&&agencyAllowed('projects:'+permission)?identity:null;
 }
-const agencyCatalogFields=AGENCY_PROJECT_FIELDS.filter(([key])=>!['type','attachment','actual','price','formula'].includes(key));
+const agencyProjectSources=['合同内','合同外'];
+const agencyProjectDuplicateMessage='同一机构下，同名项目的检测方法不可重复';
+const agencyCatalogFields=AGENCY_PROJECT_FIELDS.filter(([key])=>!['type','attachment','actual','price','formula'].includes(key))
+  .map(field=>field[0]==='source'?['source','项目来源',agencyProjectSources,true]:field);
 const agencyCatalogImportFields=[
   ...agencyCatalogFields,['fixedPrice','是否为固定单价',['是','否'],true],['formula','项目计算公式',100],['publicPrice','机构公开价（元）',null,true],
   ['specialQuote','特殊报价',['是','否']],['price','机构参考报价（元）'],['cycleDays','检测周期（天）',null,true]
@@ -482,28 +516,29 @@ function agencyCatalogFieldsHTML(agency,project,category){
   const special=!!project?.specialQuote;
   const price=project?.publicPrice>0&&!special?agencyCatalogReferencePrice(project.publicPrice,discount):project?.price;
   const actual=agencyCatalogActualDiscount(price,project?.publicPrice);
-  const fields=agencyCatalogFields.map(([key,label,rule,required])=>{
+  const fields=Object.fromEntries(agencyCatalogFields.map(([key,label,rule,required])=>{
     const id='agency-catalog-'+key,value=values[key]??'';
     const mandatory=required;
     const marker=required?'<span class="required-star" aria-hidden="true"'+(mandatory?'':' hidden')+'>*</span>':'';
     const caption='<label class="label" for="'+id+'">'+marker+label+'</label>';
-    if(Array.isArray(rule))return caption+'<select id="'+id+'" name="'+key+'" style="width:100%"><option value="">请选择</option>'+rule.map(option=>'<option'+(option===value?' selected':'')+'>'+option+'</option>').join('')+'</select>';
+    if(Array.isArray(rule))return [key,caption+'<select id="'+id+'" name="'+key+'" style="width:100%"'+(mandatory?' required':'')+'><option value=""'+(mandatory?' disabled'+(rule.includes(value)?'':' selected'):'')+'>请选择</option>'+rule.map(option=>'<option'+(option===value?' selected':'')+'>'+option+'</option>') .join('')+'</select>'];
     const suggestions=key==='name'?' list="agency-catalog-names" oninput="matchAgencyCatalogProject(this)"':'';
-    return caption+'<input id="'+id+'" name="'+key+'" style="width:100%" maxlength="'+rule+'" value="'+esc(value)+'"'+(mandatory?' required':'')+suggestions+'>';
-  }).join('');
-  return fields+'<datalist id="agency-catalog-names">'+REFERENCE_PROJECTS.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'
-    +'<label class="label" for="agency-catalog-fixed"><span class="required-star" aria-hidden="true">*</span>是否为固定单价</label><select id="agency-catalog-fixed" name="fixedPrice" style="width:100%" required onchange="updateAgencyCatalogQuote(this.form)"><option value="">请选择</option>'+['是','否'].map(value=>'<option'+(fixedPrice===value?' selected':'')+'>'+value+'</option>').join('')+'</select>'
-    +'<label class="label" for="agency-catalog-formula"><span class="required-star" aria-hidden="true"'+(fixedPrice==='否'?'':' hidden')+'>*</span>项目计算公式</label><input id="agency-catalog-formula" name="formula" maxlength="100" style="width:100%" value="'+esc(project?.calculationFormula||'')+'"'+(fixedPrice==='否'?' required':'')+'>'
+    return [key,caption+'<input id="'+id+'" name="'+key+'" style="width:100%" maxlength="'+rule+'" value="'+esc(value)+'"'+(mandatory?' required':'') +suggestions+'>'];
+  }));
+  return fields.name+fields['item-type']+fields.method+fields.source+'<datalist id="agency-catalog-names">'+REFERENCE_PROJECTS.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'
     +'<label class="label" for="agency-catalog-public"><span class="required-star" aria-hidden="true">*</span>机构公开价（元）</label><input id="agency-catalog-public" name="publicPrice" type="number" min="0.01" step="0.01" required style="width:100%" value="'+esc(project?.publicPrice??'')+'" oninput="updateAgencyCatalogQuote(this.form)">'
+    +'<label class="label" for="agency-catalog-fixed"><span class="required-star" aria-hidden="true">*</span>是否为固定单价</label><select id="agency-catalog-fixed" name="fixedPrice" style="width:100%" required onchange="updateAgencyCatalogQuote(this.form)"><option value="">请选择</option>'+['是','否'].map(value=>'<option'+(fixedPrice===value?' selected':'')+'>'+value+'</option>').join('')+'</select>'
     +'<label class="label" for="agency-catalog-price">机构参考报价（元）</label><input id="agency-catalog-price" name="price" type="number" min="0" step="0.01" style="width:100%" value="'+esc(price==null?'':Number(price).toFixed(2))+'"'+(special?' required':' readonly')+' oninput="updateAgencyCatalogQuote(this.form)">'
-    +'<input type="hidden" name="discount" value="'+esc(discount)+'"><label class="project-enable-choice"><input type="checkbox" name="specialQuote" '+(special?'checked':'')+' onchange="updateAgencyCatalogQuote(this.form)"> 特殊报价</label><p>系统折扣 '+esc(agencyCatalogDiscountLabel(discount*10))+'</p><label class="label">实际折扣 <output name="actualDiscount" aria-live="polite">'+esc(agencyCatalogDiscountLabel(actual))+'</output></label><label class="label" for="agency-catalog-cycle"><span class="required-star" aria-hidden="true">*</span>检测周期（天）</label><input id="agency-catalog-cycle" name="cycleDays" type="number" min="1" step="1" required style="width:100%" value="'+esc(project?.cycleDays??'')+'">';
+    +'<label class="label" for="agency-catalog-formula"><span class="required-star" aria-hidden="true"'+(fixedPrice==='否'?'':' hidden')+'>*</span>项目计算公式</label><input id="agency-catalog-formula" name="formula" maxlength="100" style="width:100%" value="'+esc(project?.calculationFormula||'')+'"'+(fixedPrice==='否'?' required':'')+'>'
+    +'<input type="hidden" name="discount" value="'+esc(discount)+'"><label class="project-enable-choice"><input type="checkbox" name="specialQuote" '+(special?'checked':'')+' onchange="updateAgencyCatalogQuote(this.form)"> 特殊报价</label><p>合同折扣 '+esc(agencyCatalogDiscountLabel(discount*10))+'</p><label class="label">实际折扣 <output name="actualDiscount" aria-live="polite">'+esc(agencyCatalogDiscountLabel(actual))+'</output></label>'+fields.limit+'<label class="label" for="agency-catalog-cycle"><span class="required-star" aria-hidden="true">*</span>检测周期（天）</label><input id="agency-catalog-cycle" name="cycleDays" type="number" min="1" step="1" required style="width:100%" value="'+esc(project?.cycleDays??'')+'">'+fields.remark;
 }
 function matchAgencyCatalogProject(input){
   const match=REFERENCE_PROJECTS.find(item=>item.name===input.value.trim());
-  if(!match)return;
   const fields=input.form.elements;
-  for(const [field,value] of [['method',match.method],['limit',match.limit],['formula',match.calculationFormula],['source',match.contractSource]]) {
-    if(!fields[field].value&&value)fields[field].value=value;
+  if(match){
+    for(const [field,value] of [['method',match.method],['limit',match.limit],['formula',match.calculationFormula],['source',match.contractSource]]) {
+      if(!fields[field].value&&value)fields[field].value=value;
+    }
   }
 }
 function updateAgencyCatalogQuote(form){
@@ -528,7 +563,8 @@ function validateAgencyCatalogFields(values,error,agency,category){
   else if(!/^\d+$/.test(cycleDays)||!Number.isSafeInteger(Number(cycleDays))||Number(cycleDays)<1)error.textContent='检测周期须填写正整数天数';
   else if(!money(publicPrice)||Number(publicPrice)<=0)error.textContent='机构公开价须大于 0，最多两位小数';
   else if(specialQuote&&!money(price))error.textContent='请填写有效的特殊参考报价，最多两位小数';
-  else if(!['','合同内','合同外'].includes(source)||!['','单项','套餐'].includes(itemType))error.textContent='请选择有效的项目来源或项目类型';
+  else if(!agencyProjectSources.includes(source))error.textContent='请选择项目来源';
+  else if(!['','单项','套餐'].includes(itemType))error.textContent='请选择有效的项目类型';
   else if(agencyCatalogFields.some(([key,,rule])=>Number.isInteger(rule)&&(values[key==='item-type'?'itemType':key]||'').length>rule))error.textContent='请按字段字数限制填写';
   if(error.textContent)return null;
   const amount=Number(publicPrice),reference=specialQuote?Number(price):agencyCatalogReferencePrice(amount,agencyCatalogDiscount(agency,category));
@@ -540,64 +576,113 @@ function readAgencyCatalogFields(form,error,agency,category){
   values.specialQuote=data.has('specialQuote');
   return validateAgencyCatalogFields(values,error,agency,category);
 }
-function openAgencyProjectEditor(id=''){
-  const identity=agencyProjectPageIdentity(id?'editProject':'addProject');
+function managedAgencyProjectIdentity(agency,id){
+  if(portalMode!=='business'||view!=='agency-project-management'||agencyManagementTab!=='all')return null;
+  const config=Object.hasOwn(agencyDirectory,agency)?agencyDirectory[agency]:null;
+  const project=config?.projects.find(item=>item.id===id);
+  if(!project||project.deletedAt)return null;
+  return {agency,config,category:agencyProjectCategory(agency,project)};
+}
+function openAgencyProjectEditor(id='',flowId='',managedAgency=''){
+  const identity=managedAgency?managedAgencyProjectIdentity(managedAgency,id):agencyProjectPageIdentity(id?'editProject':'addProject');
   if(!identity)return;
-  const project=identity.config.projects.find(item=>item.id===id&&agencyProjectCategory(identity.agency,item)===identity.category);
-  if(id&&!project)return;
-  const locked=agencyProjectLocked(project);
+  const base=identity.config.projects.find(item=>item.id===id&&agencyProjectCategory(identity.agency,item)===identity.category);
+  const flow=flowId?agencyProjectFlows(identity.config).find(item=>item.id===flowId&&item.projectId===id&&agencyProjectCategory(identity.agency,item.project)===identity.category):null;
+  if(base?.deletedAt||flowId&&!flow||id&&!base&&!flow)return;
+  const project=flow?.project||base;
+  const locked=!!flow||agencyProjectLocked(base,identity.config);
   const title=project?(locked?'查看项目':'编辑项目'):'新增机构项目';
   const fields=agencyCatalogFieldsHTML(identity.agency,project,identity.category);
-  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-project-editor-title" style="width:620px"><div class="dialoghead"><h2 id="agency-project-editor-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyProject(event)"><div class="dialogbody"><input type="hidden" name="id" value="'+esc(id)+'"><fieldset class="project-editor-fields" '+(locked?'disabled':'')+'>'+fields+'</fieldset>'+(!project?'<p>保存后提交审核，审核通过后可在任务详情中选用。</p>':'')+(locked?'<p role="status">'+esc(agencyProjectReviewLabel(project))+'，审核期间仅可查看。</p>':'')+'<p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">'+(locked?'关闭':'取消')+'</button>'+(!locked&&agencyAllowed('projects:saveProject')?'<button class="primary">保存项目</button>':'')+'</div></form></section></div>';
+  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-project-editor-title" style="width:620px"><div class="dialoghead"><h2 id="agency-project-editor-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyProject(event)"><div class="dialogbody"><input type="hidden" name="id" value="'+esc(id)+'">'+(managedAgency?'<input type="hidden" name="managedAgency" value="'+esc(managedAgency)+'">':'')+'<fieldset class="project-editor-fields" '+(locked?'disabled':'')+'>'+fields+'</fieldset>'+(!project?'<p>保存后提交审核，审核通过后可在任务详情中选用。</p>':'')+(locked?'<p role="status">'+esc(agencyProjectReviewLabel({reviewStatus:flow?.status||'pending'}))+'，当前仅可查看。</p>':'')+'<p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">'+(locked?'关闭':'取消')+'</button>'+(!locked&&(managedAgency||agencyAllowed('projects:saveProject'))?'<button class="primary">保存项目</button>':'')+'</div></form></section></div>';
 }
-function agencyProjectKey(project,agency){
-  return JSON.stringify([agencyProjectCategory(agency,project),project.name,project.method||'']);
+function agencyProjectKey(project){
+  const normalize=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
+  return JSON.stringify([normalize(project.name),normalize(project.method)]);
 }
-function agencyProjectRecord(project,current){
-  const changed=current&&Object.keys(project).some(key=>(current[key]??(key==='actualPrice'?current.price:''))!==project[key]);
-  const submitted=!current||(changed&&(current.reviewStatus==='approved'||current.reviewStatus==='rejected'||project.contractSource==='合同内'));
-  return {...current,...project,id:current?.id||('ap-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)),enabled:!submitted&&current?.reviewStatus==='approved',
-    reviewStatus:submitted?'pending':current.reviewStatus};
+function agencyProjectFlows(config){
+  if(!config)return [];
+  if(!config.projectApprovals){
+    config.projectApprovals=config.projects.filter(project=>['pending','rejected'].includes(project.reviewStatus)).map(project=>({
+      id:'legacy-'+project.id,projectId:project.id,project:{...project},status:project.reviewStatus,
+      createdAt:project.createdAt,reviewedAt:project.reviewedAt
+    }));
+  }
+  return config.projectApprovals;
+}
+function newAgencyProjectFlow(project,current){
+  const now=new Date().toISOString();
+  const token=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+  return {id:'review-'+token,projectId:current?.id||'ap-'+token,before:current?{...current}:null,project:{...project},status:'pending',createdAt:now,
+    submittedBy:portalMode==='agency'?(agencyIdentity()?.member.name||''):currentOperator};
+}
+function agencyProjectListRows(agency,config,tab){
+  const flows=agencyProjectFlows(config);
+  if(tab==='all'){
+    return config.projects.map(project=>{
+      const latest=flows.findLast(flow=>flow.projectId===project.id);
+      return {agency,project:{...project,reviewStatus:latest?.status??project.reviewStatus,reviewedAt:flows.findLast(flow=>flow.projectId===project.id&&flow.reviewedAt)?.reviewedAt??project.reviewedAt??project.approvedAt,enabled:project.enabled??(project.reviewStatus==='approved')},base:project};
+    });
+  }
+  return flows.filter(flow=>flow.status===tab).map(flow=>{
+    const base=config.projects.find(project=>project.id===flow.projectId);
+    return {agency,flow,base,project:{...flow.project,id:flow.projectId,enabled:base?.enabled??(base?.reviewStatus==='approved'),
+      reviewStatus:flow.status,createdAt:flow.createdAt,reviewedAt:flow.reviewedAt,submittedBy:flow.submittedBy,reviewedBy:flow.reviewedBy}};
+  });
+}
+function writeAgencyProjectData(config,projects,flows){
+  const previousProjects=config.projects,previousFlows=config.projectApprovals;
+  config.projects=projects;config.projectApprovals=flows;
+  if(persistAgencyDirectory())return true;
+  config.projects=previousProjects;config.projectApprovals=previousFlows;
+  return false;
+}
+function agencyProjectConflictKeys(config,excludedId){
+  const deletedIds=new Set(config.projects.filter(project=>project.deletedAt).map(project=>project.id));
+  const projects=config.projects.filter(project=>project.id!==excludedId&&!deletedIds.has(project.id));
+  const pending=agencyProjectFlows(config)
+    .filter(flow=>flow.projectId!==excludedId&&flow.status==='pending'&&!deletedIds.has(flow.projectId))
+    .map(flow=>flow.project);
+  return new Set([...projects,...pending].map(agencyProjectKey));
 }
 function saveAgencyProject(event){
   event.preventDefault();
-  const identity=agencyProjectPageIdentity('saveProject');
-  if(!identity)return;
   const form=event.currentTarget,data=new FormData(form),error=form.querySelector('.error');
-  const {agency,config}=identity,id=String(data.get('id')||'');
-  if(!agencyAllowed(id?'projects:editProject':'projects:addProject'))return;
+  const id=String(data.get('id')||''),managedAgency=String(data.get('managedAgency')||'');
+  const identity=managedAgency?managedAgencyProjectIdentity(managedAgency,id):agencyProjectPageIdentity('saveProject');
+  if(!identity||(!managedAgency&&!agencyAllowed(id?'projects:editProject':'projects:addProject')))return;
+  const {agency,config}=identity;
   const current=config.projects.find(item=>item.id===id&&agencyProjectCategory(agency,item)===identity.category);
-  if(id&&(!current||agencyProjectLocked(current)))return;
+  if(id&&(!current||current.deletedAt))return;
+  if(agencyProjectLocked(current,config)){error.textContent='该项目已有待审核审批流';return;}
   const project=readAgencyCatalogFields(form,error,agency,identity.category);if(!project)return;
   project.category=identity.category;
-  if(config.projects.some(item=>item.id!==id&&agencyProjectKey(item,agency)===agencyProjectKey(project,agency))){
-    error.textContent='该品类下已存在相同的检测项目与检测方法';return;
+  if(agencyProjectConflictKeys(config,id).has(agencyProjectKey(project))){
+    error.textContent=agencyProjectDuplicateMessage;return;
   }
-  const next=agencyProjectRecord(project,current);
-  const projects=current?config.projects.map(item=>item.id===id?next:item):[...config.projects,next];
-  if(!writeAgencyProjects(config,projects))return;
-  showAgencyProjects();
-  toast(next.reviewStatus==='pending'?'机构项目已提交审核':'机构项目已保存');
-}
-function writeAgencyProjects(config,projects){
-  const previous=config.projects;
-  config.projects=projects;
-  if(persistAgencyDirectory())return true;
-  config.projects=previous;
-  return false;
+  if(current&&current.reviewStatus==='approved'&&Object.keys(project).every(key=>(current[key]??'')===project[key])){
+    closeModal();toast('项目内容未变更');return;
+  }
+  const flow=newAgencyProjectFlow(project,current);
+  const projects=current?config.projects:[...config.projects,{...project,id:flow.projectId,reviewStatus:'pending',enabled:false,createdAt:flow.createdAt,createdBy:flow.submittedBy}];
+  if(!writeAgencyProjectData(config,projects,[...agencyProjectFlows(config),flow]))return;
+  if(managedAgency){closeModal();renderAgencyProjectManagement();}
+  else showAgencyProjects();
+  toast('机构项目已提交审核');
 }
 function openAgencyProjectDelete(id){
   const identity=agencyProjectPageIdentity('deleteProject');
   const project=identity?.config.projects.find(item=>item.id===id&&agencyProjectCategory(identity.agency,item)===identity.category);
-  if(!agencyProjectCanDelete(project))return;
-  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-project-delete-title" style="width:460px"><div class="dialoghead"><h2 id="agency-project-delete-title">删除项目</h2><button aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>确定删除「'+esc(project.name)+'」？删除后不可恢复。</p></div><div class="dialogfooter"><button onclick="closeModal()">取消</button><button class="primary" data-id="'+esc(id)+'" onclick="confirmAgencyProjectDelete(this.dataset.id)">确认删除</button></div></section></div>';
+  if(!agencyProjectCanDelete(project,identity?.config))return;
+  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-project-delete-title" style="width:460px"><div class="dialoghead"><h2 id="agency-project-delete-title">删除项目</h2><button aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>确定删除项目「'+esc(project.name)+'」？删除后不可恢复。</p></div><div class="dialogfooter"><button onclick="closeModal()">取消</button><button class="primary" data-id="'+esc(id)+'" onclick="confirmAgencyProjectDelete(this.dataset.id)">确认删除</button></div></section></div>';
 }
 function confirmAgencyProjectDelete(id){
   const identity=agencyProjectPageIdentity('deleteProject');
   const project=identity?.config.projects.find(item=>item.id===id&&agencyProjectCategory(identity.agency,item)===identity.category);
-  if(!agencyProjectCanDelete(project))return;
+  if(!agencyProjectCanDelete(project,identity?.config))return;
   const config=identity.config;
-  if(!writeAgencyProjects(config,config.projects.filter(item=>item.id!==id)))return;
+  const deleted={...project,enabled:false,deletedAt:new Date().toISOString()};
+  const projects=config.projects.map(item=>item.id===id?deleted:item);
+  if(!writeAgencyProjectData(config,projects,agencyProjectFlows(config)))return;
   showAgencyProjects();toast('机构项目已删除');
 }
 
@@ -660,22 +745,23 @@ async function importAgencyProjects(event){
     const active=agencyProjectPageIdentity('importProject');
     if(!form.isConnected||active?.member!==identity.member||(active.agency!==identity.agency||active.category!==identity.category))return;
     const {agency,config}=identity;
-    const known=new Set(config.projects.map(project=>agencyProjectKey(project,agency)));
+    const known=agencyProjectConflictKeys(config);
     for(const {project,line,file} of rows){
-      const key=agencyProjectKey(project,agency);
-      if(known.has(key))throw Error(file+' 第 '+line+' 行：该品类下存在相同的检测项目与检测方法');
+      const key=agencyProjectKey(project);
+      if(known.has(key))throw Error(file+' 第 '+line+' 行：'+agencyProjectDuplicateMessage);
       known.add(key);
     }
-    const incoming=rows.map(({project})=>agencyProjectRecord(project,null));
-    if(!writeAgencyProjects(config,[...config.projects,...incoming]))return;
+    const flows=rows.map(({project})=>newAgencyProjectFlow(project,null));
+    const incoming=flows.map(flow=>({...flow.project,id:flow.projectId,reviewStatus:'pending',enabled:false,createdAt:flow.createdAt,createdBy:flow.submittedBy}));
+    if(!writeAgencyProjectData(config,[...config.projects,...incoming],[...agencyProjectFlows(config),...flows]))return;
     showAgencyProjects();
     toast('已导入 '+incoming.length+' 个项目，均已提交审核');
   }catch(cause){error.textContent=cause.message;}
   finally{submit.disabled=false;}
 }
-function agencyProjectCanDelete(project){return !!project&&project.reviewStatus!=='pending';}
-function agencyProjectLocked(project){
-  return project?.reviewStatus==='pending';
+function agencyProjectCanDelete(project,config){return !!project&&!project.deletedAt&&!agencyProjectLocked(project,config);}
+function agencyProjectLocked(project,config){
+  return !!project&&agencyProjectFlows(config).some(flow=>flow.projectId===project.id&&flow.status==='pending');
 }
 const agencyProjectReviewLabels={pending:'待审核',approved:'审核通过',rejected:'审核不通过',unneeded:'无需审核'};
 function agencyProjectReviewStatus(project){
@@ -686,7 +772,6 @@ function agencyProjectReviewLabel(project){
 }
 const agencyManagementTabs=agencyProjectTabs.filter(([id])=>id!=='rejected');
 let agencyManagementTab='all';
-let agencyManagementReviewStatus='';
 let agencyManagementSource='';
 let agencyManagementMethod='';
 let agencyManagementName='';
@@ -696,7 +781,6 @@ function showAgencyProjectManagement(tab='all'){
   portalMode='business';view='agency-project-management';currentId='';
   resetManagementPage('agencyManagement');
   agencyManagementTab=agencyManagementTabs.some(([id])=>id===tab)?tab:'all';
-  if(agencyManagementTab==='pending'&&agencyManagementReviewStatus!=='pending')agencyManagementReviewStatus='';
   syncPortalNavigation();syncNotes();renderAgencyProjectManagement();
 }
 function filterAgencyProjectManagement(event){
@@ -706,74 +790,96 @@ function filterAgencyProjectManagement(event){
   agencyManagementAgency=String(data.get('agency')||'');
   agencyManagementSource=String(data.get('source')||'');
   agencyManagementMethod=String(data.get('method')||'').trim();
-  const status=String(data.get('reviewStatus')||'');
-  agencyManagementReviewStatus=Object.hasOwn(agencyProjectReviewLabels,status)?status:'';
-  if(agencyManagementReviewStatus&&agencyManagementReviewStatus!=='pending')agencyManagementTab='all';
   resetManagementPage('agencyManagement');
   renderAgencyProjectManagement();
 }
 function resetAgencyProjectManagement(){
-  agencyManagementName='';agencyManagementAgency='';agencyManagementReviewStatus='';agencyManagementSource='';agencyManagementMethod='';resetManagementPage('agencyManagement');
+  agencyManagementName='';agencyManagementAgency='';agencyManagementSource='';agencyManagementMethod='';resetManagementPage('agencyManagement');
   renderAgencyProjectManagement();
 }
-function agencyProjectColumns(management=false){
+function agencyProjectColumns(management=false,tab='all'){
   return [
-    ['项目名称',p=>p.name],
     ['检测机构',(p,agency)=>agencyProjectAgencyLabel(agency,p)],
+    ['项目名称',p=>p.name],
     ['项目类型',p=>p.itemType],
     ['检测方法',p=>p.method],
-    ['判定依据 / 限值',p=>p.limit],
     ['项目来源',p=>p.contractSource],
-    ['项目备注',p=>p.remark],
-    ['项目计算公式',p=>p.calculationFormula],
-    ...(!management?[['检测类型',p=>p.detectionType]]:[]),
-    ['检测周期（天）',p=>p.cycleDays],
-    ['是否为固定单价',p=>p.fixedPrice],
     ['机构公开价（元）',p=>p.publicPrice==null?'':Number(p.publicPrice).toFixed(2)],
+    ['是否为固定单价',p=>p.fixedPrice],
     ['机构参考报价（元）',p=>p.price==null?'':Number(p.price).toFixed(2)],
+    ['项目计算公式',p=>p.calculationFormula],
     ['特殊报价',p=>p.publicPrice==null?'':p.specialQuote?'是':'否'],
     ...(management?[['合同折扣',(p,agency)=>agencyCatalogDiscountLabel(agencyCatalogDiscount(agency,agencyProjectCategory(agency,p))*10)]]:[]),
     ['实际折扣',p=>agencyCatalogDiscountLabel(p.actualDiscount)],
-    ['审核状态',agencyProjectReviewLabel]
+    ['判定依据 / 限值',p=>p.limit],
+    ['检测周期（天）',p=>p.cycleDays],
+    ['项目备注',p=>p.remark],
+    ...(!management?[['检测类型',p=>p.detectionType]]:[]),
+    ...(!management||tab==='all'?[[management?'状态':'启用状态',p=>p.deletedAt?'已删除':(p.enabled??(p.reviewStatus==='approved'))?'启用':'禁用']]:[]),
+    ...(tab==='all'?[]:[['审核状态',agencyProjectReviewLabel]]),
+    ...(tab==='all'?[['创建人',p=>p.createdBy]]:[['提交人',p=>p.submittedBy],['审核人',p=>p.reviewedBy]]),
+    ['创建时间',p=>formatDetailUpdateTime(p.createdAt).slice(0,16)],
+    ['审核时间',p=>formatDetailUpdateTime(p.reviewedAt).slice(0,16)]
   ];
 }
-function agencyProjectTableHTML(rows,actions,management=false){
-  const columns=agencyProjectColumns(management);
+const agencyProjectApprovalFields=new Set([
+  '项目名称','项目类型','检测方法','项目来源','机构公开价（元）','是否为固定单价',
+  '机构参考报价（元）','项目计算公式','特殊报价','实际折扣','判定依据 / 限值','检测周期（天）','项目备注','检测类型'
+]);
+function agencyProjectFieldChange(label,value,agency,flow){
+  if(!flow||!agencyProjectApprovalFields.has(label))return null;
+  const before=String(value(flow.before||{},agency)??'');
+  const after=String(value(flow.project,agency)??'');
+  if(before===after)return null;
+  return {before:flow.before===undefined?'':before||'—',after:after||'—'};
+}
+function agencyProjectValueCell(label,value,agency,project,flow){
+  const change=agencyProjectFieldChange(label,value,agency,flow);
+  if(!change)return '<td>'+esc(value(project,agency)??'')+'</td>';
+  const {before,after}=change,summary=before?before+' → '+after:after;
+  const previous=before?'<del>'+esc(before)+'</del><span aria-hidden="true"> → </span>':'';
+  return '<td><div class="agency-project-field-change" title="'+esc(summary)+'">'+previous+'<strong>'+esc(after)+'</strong></div></td>';
+}
+function agencyProjectTableHTML(rows,actions,management=false,tab='all'){
+  const columns=agencyProjectColumns(management,tab);
   const headings=(management?'<th scope="col">选择</th>':'')+columns.map(([label])=>'<th scope="col">'+esc(label)+'</th>').join('')+'<th scope="col">操作</th>';
-  const entries=rows.map(({agency,project})=>{
-    const cells=columns.map(([,value])=>'<td>'+esc(value(project,agency)??'')+'</td>').join('');
-    const selection=management?'<td><input type="checkbox" name="reviewProject" value="'+esc(JSON.stringify([agency,project.id]))+'" aria-label="选择'+esc(project.name)+'"></td>':'';
-    return '<tr>'+selection+cells+'<td>'+actions({agency,project})+'</td></tr>';
+  const entries=rows.map(({agency,project,flow,base})=>{
+    const cells=columns.map(([label,value])=>agencyProjectValueCell(label,value,agency,project,flow)).join('');
+    const selection=management?'<td><input type="checkbox" name="reviewProject" value="'+esc(JSON.stringify([agency,project.id,flow?.id]))+'" aria-label="选择'+esc(project.name)+'"></td>':'';
+    return '<tr>'+selection+cells+'<td>'+actions({agency,project,flow,base})+'</td></tr>';
   }).join('');
-  return '<div class="tablewrap"><table class="project-management-table"><thead><tr>'+headings+'</tr></thead><tbody>'+(entries||'<tr><td class="empty" colspan="'+(columns.length+(management?2:1))+'">暂无符合条件的项目</td></tr>')+'</tbody></table></div>';
+  return '<div class="tablewrap"><table class="project-management-table'+(management?' managed-project-table':'')+'"><thead><tr>'+headings+'</tr></thead><tbody>'+(entries||'<tr><td class="empty" colspan="'+(columns.length+(management?2:1))+'">暂无符合条件的项目</td></tr>')+'</tbody></table></div>';
 }
 function renderAgencyProjectManagement(){
   const agencies=Object.keys(agencyDirectory);
   const keyword=agencyManagementName.toLowerCase();
-  const allProjects=agencies.flatMap(agency=>(agencyDirectory[agency].projects||[]).map(project=>({agency,project})));
-  const rows=allProjects
+  const allProjects=agencies.flatMap(agency=>agencyProjectListRows(agency,agencyDirectory[agency],'all'));
+  const rowsFor=tab=>(tab==='all'?allProjects:agencies.flatMap(agency=>agencyProjectListRows(agency,agencyDirectory[agency],tab)))
     .filter(({agency,project})=>(!agencyManagementAgency||agencyProjectAgencyLabel(agency,project)===agencyManagementAgency)
       && (!keyword||project.name.toLowerCase().includes(keyword))
-      && (!agencyManagementReviewStatus||agencyProjectReviewStatus(project)===agencyManagementReviewStatus)
-      && (!agencyManagementSource||(project.contractSource||'unset')===agencyManagementSource)
+      && (!agencyManagementSource||project.contractSource===agencyManagementSource)
       && (!agencyManagementMethod||String(project.method||'').toLowerCase().includes(agencyManagementMethod.toLowerCase())));
-  const page=managementPage(rows.filter(({project})=>agencyProjectStatusMatches(project,agencyManagementTab)),'agencyManagement',renderAgencyProjectManagement);
-  const table=agencyProjectTableHTML(page.rows,({agency,project})=>{
-    const decision=project.reviewStatus==='pending'
-      ? '<div class="actions project-review-actions" data-agency="'+esc(agency)+'" data-id="'+esc(project.id)+'"><button type="button" class="link" onclick="reviewAgencyProject(this.parentElement.dataset,true)">审核通过</button><button type="button" class="link" onclick="reviewAgencyProject(this.parentElement.dataset,false)">审核不通过</button></div>' : '';
-    const key=esc(JSON.stringify([agency,project.id]));
+  const page=managementPage(rowsFor(agencyManagementTab),'agencyManagement',renderAgencyProjectManagement);
+  const table=agencyProjectTableHTML(page.rows,({agency,project,flow,base})=>{
+    const decision=flow?.status==='pending'
+      ? '<div class="actions project-review-actions" data-agency="'+esc(agency)+'" data-id="'+esc(project.id)+'" data-flow-id="'+esc(flow.id)+'"><button type="button" class="link" onclick="reviewAgencyProject(this.parentElement.dataset,true)">审核通过</button><button type="button" class="link" onclick="reviewAgencyProject(this.parentElement.dataset,false)">审核不通过</button></div>' : '';
+    const key=esc(JSON.stringify([agency,project.id,flow?.id]));
 
-    const source='<button type="button" class="link" data-project="'+key+'" onclick="openAgencySourceEditor([this.dataset.project])">调整项目来源</button>';
-    return decision+source;
-  },true);
+    const source=agencyManagementTab!=='all'||base?.deletedAt?'':'<button type="button" class="link" data-project="'+key+'" onclick="openAgencySourceEditor([this.dataset.project])">调整项目来源</button>';
+    const toggle=agencyManagementTab==='all'&&!base?.deletedAt&&base?.reviewStatus==='approved'
+      ? '<button type="button" class="link" data-project="'+key+'" onclick="toggleManagedAgencyProjectEnabled(this.dataset.project)">'+(base.enabled===false?'启用':'禁用')+'</button>' : '';
+    const edit=agencyManagementTab==='all'&&base&&!base.deletedAt
+      ? '<button type="button" class="link" data-agency="'+esc(agency)+'" data-id="'+esc(base.id)+'"'+(agencyProjectLocked(base,agencyDirectory[agency])?' disabled':'')+' onclick="openAgencyProjectEditor(this.dataset.id,\'\',this.dataset.agency)">编辑</button>' : '';
+    return '<div class="actions project-review-actions">'+decision+edit+source+toggle+'</div>';
+  },true,agencyManagementTab);
   const agencyNames=[...new Set(allProjects.map(({agency,project})=>agencyProjectAgencyLabel(agency,project)))];
   const options=agencyNames.map(agency=>'<option value="'+esc(agency)+'"'+(agency===agencyManagementAgency?' selected':'')+'>'+esc(agency)+'</option>').join('');
-  const tabs=agencyProjectStatusTabs(rows,agencyManagementTab,'showAgencyProjectManagement',agencyManagementTabs);
-  const reviewOptions=Object.entries(agencyProjectReviewLabels).map(([value,label])=>'<option value="'+value+'"'+(value===agencyManagementReviewStatus?' selected':'')+'>'+label+'</option>').join('');
-  const sourceOptions=[['合同内','合同内'],['合同外','合同外'],['unset','未填写']].map(([value,label])=>'<option value="'+value+'"'+(value===agencyManagementSource?' selected':'')+'>'+label+'</option>').join('');
+  const tabs=agencyProjectStatusTabs(agencyManagementTab,'showAgencyProjectManagement',tab=>rowsFor(tab).length,agencyManagementTabs);
+  const sourceOptions=agencyProjectSources.map(value=>'<option value="'+value+'"'+(value===agencyManagementSource?' selected':'')+'>'+value+'</option>').join('');
   const reviewButtons=agencyManagementTab==='pending'?'<button class="primary" type="submit" value="approved">批量审核通过</button><button type="submit" value="rejected">批量审核不通过</button>':'';
-  const reviewTable='<form onsubmit="reviewAgencyProjectsBatch(event)"><div class="toolbar"><label><input type="checkbox" onchange="selectAgencyProjectReviews(this)">全选当前页</label>'+reviewButtons+'<button type="button" onclick="openAgencySourceEditor(selectedAgencyManagementProjects(this.form))">批量调整项目来源</button><button type="button" onclick="exportAgencyManagementProjects(this.form)">批量导出</button><span class="error" role="alert"></span></div>'+table+'</form>';
-  document.getElementById('app').innerHTML='<h1>机构项目管理</h1><form class="project-management-filters" onsubmit="filterAgencyProjectManagement(event)"><label>项目名称<input name="projectName" value="'+esc(agencyManagementName)+'" placeholder="输入项目名称"></label><label>检测机构<select name="agency"><option value="">全部机构</option>'+options+'</select></label><label>审核状态<select name="reviewStatus"><option value="">全部状态</option>'+reviewOptions+'</select></label><label>项目来源<select name="source"><option value="">全部来源</option>'+sourceOptions+'</select></label><label>检测方法<input name="method" value="'+esc(agencyManagementMethod)+'" placeholder="输入检测方法"></label><button class="primary">查询</button><button type="button" onclick="resetAgencyProjectManagement()">重置</button></form><div class="tabs">'+tabs+'</div>'+reviewTable+page.footer;
+  const sourceBatchButton=agencyManagementTab==='all'?'<button type="button" onclick="openAgencySourceEditor(selectedAgencyManagementProjects(this.form))">批量调整项目来源</button>':'';
+  const reviewTable='<form onsubmit="reviewAgencyProjectsBatch(event)"><div class="toolbar"><label><input type="checkbox" onchange="selectAgencyProjectReviews(this)">全选当前页</label>'+reviewButtons+sourceBatchButton+'<button type="button" onclick="exportAgencyManagementProjects(this.form)">批量导出</button><span class="error" role="alert"></span></div>'+table+'</form>';
+  document.getElementById('app').innerHTML='<h1>机构项目管理</h1><form class="project-management-filters" onsubmit="filterAgencyProjectManagement(event)"><label>项目名称<input name="projectName" value="'+esc(agencyManagementName)+'" placeholder="输入项目名称"></label><label>检测机构<select name="agency"><option value="">全部机构</option>'+options+'</select></label><label>项目来源<select name="source"><option value="">全部来源</option>'+sourceOptions+'</select></label><label>检测方法<input name="method" value="'+esc(agencyManagementMethod)+'" placeholder="输入检测方法"></label><button class="primary">查询</button><button type="button" onclick="resetAgencyProjectManagement()">重置</button></form><div class="tabs">'+tabs+'</div>'+reviewTable+page.footer;
 }
 function selectAgencyProjectReviews(input){
   for(const checkbox of input.form.querySelectorAll('[name="reviewProject"]'))checkbox.checked=input.checked;
@@ -783,44 +889,68 @@ function selectedAgencyManagementProjects(form){
 }
 function agencyManagementProjectRows(keys){
   return [...new Set(keys)].map(key=>{
-    const [agency,id]=JSON.parse(key);
-    return {agency,project:agencyDirectory[agency]?.projects.find(item=>item.id===id)};
+    const [agency,id,flowId]=JSON.parse(key),config=agencyDirectory[agency];
+    if(!config)return {agency};
+    if(!flowId)return agencyProjectListRows(agency,config,'all').find(({project})=>project.id===id)||{agency};
+    const flow=agencyProjectFlows(config).find(item=>item.id===flowId&&item.projectId===id);
+    return flow?agencyProjectListRows(agency,config,flow.status).find(item=>item.flow?.id===flowId)||{agency}:{agency};
   });
+}
+function toggleManagedAgencyProjectEnabled(key){
+  if(portalMode!=='business'||view!=='agency-project-management'||agencyManagementTab!=='all')return;
+  const row=agencyManagementProjectRows([key])[0],project=row?.base;
+  if(project?.reviewStatus!=='approved'||project.deletedAt)return;
+  const previous=project.enabled;
+  project.enabled=previous===false;
+  if(!persistAgencyDirectory()){project.enabled=previous;return;}
+  renderAgencyProjectManagement();toast(project.enabled?'项目已启用':'项目已禁用');
 }
 function exportAgencyManagementProjects(form){
   if(view!=='agency-project-management')return;
   const rows=agencyManagementProjectRows(selectedAgencyManagementProjects(form));
   if(!rows.length||rows.some(({project})=>!project)){form.querySelector('.error').textContent='请选择要导出的项目';return;}
-  const columns=agencyProjectColumns(true);
-  const csv=[columns.map(([label])=>label),...rows.map(({agency,project})=>columns.map(([,value])=>value(project,agency)))];
+  const columns=agencyProjectColumns(true,agencyManagementTab);
+  const csv=[columns.map(([label])=>label),...rows.map(({agency,project,flow})=>columns.map(([label,value])=>{
+    const change=agencyProjectFieldChange(label,value,agency,flow);
+    return change?(change.before?change.before+' → '+change.after:change.after):value(project,agency);
+  }))];
   downloadExportBlob(new Blob(['\uFEFF'+csv.map(row=>row.map(exportCsvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'机构项目数据.csv');
   form.querySelector('.error').textContent='';
 }
 function openAgencySourceEditor(keys){
-  if(view!=='agency-project-management')return;
+  if(view!=='agency-project-management'||agencyManagementTab!=='all')return;
   const rows=agencyManagementProjectRows(keys);
-  if(!rows.length||rows.some(({project})=>!project)){
+  if(!rows.length||rows.some(({project,base})=>!project||base?.deletedAt)){
     const error=document.querySelector('#app form[onsubmit="reviewAgencyProjectsBatch(event)"] .error');
-    if(error)error.textContent='请选择要调整项目来源的项目';
+    if(error)error.textContent='请选择未删除的项目调整来源';
     return;
   }
   const title=rows.length===1?'调整项目来源':'批量调整项目来源';
-  const current=rows.length===1?(rows[0].project.contractSource||'unset'):'';
-  const options=[['','请选择'],['合同内','合同内'],['合同外','合同外'],['unset','未填写']].map(([value,label])=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>').join('');
+  const current=rows.length===1?(rows[0].project.contractSource||''):'';
+  const options='<option value="" disabled'+(agencyProjectSources.includes(current)?'':' selected')+'>请选择</option>'+agencyProjectSources.map(value=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+value+'</option>').join('');
   document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-source-title" style="width:480px"><div class="dialoghead"><h2 id="agency-source-title">'+title+'</h2><button type="button" onclick="closeModal()" aria-label="关闭弹窗">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyProjectSources(event)"><div class="dialogbody"><p>已选择 '+rows.length+' 个项目</p>'+keys.map(key=>'<input type="hidden" name="project" value="'+esc(key)+'">').join('')+'<label class="label">项目来源<select name="source" required style="width:100%">'+options+'</select></label><p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">保存</button></div></form></section></div>';
 }
 function saveAgencyProjectSources(event){
   event.preventDefault();
-  if(view!=='agency-project-management')return;
+  if(view!=='agency-project-management'||agencyManagementTab!=='all')return;
   const form=event.currentTarget,data=new FormData(form),error=form.querySelector('.error');
   const source=data.get('source'),rows=agencyManagementProjectRows(data.getAll('project'));
-  if(!['合同内','合同外','unset'].includes(source)){error.textContent='请选择项目来源';return;}
+  if(!agencyProjectSources.includes(source)){error.textContent='请选择项目来源';return;}
   if(!rows.length||rows.some(({project})=>!project)){error.textContent='项目已变化，请重新选择';return;}
-  const previous=rows.map(({project})=>project.contractSource);
-  rows.forEach(({project})=>{project.contractSource=source==='unset'?'':source;});
-  if(!persistAgencyDirectory()){rows.forEach(({project},i)=>{project.contractSource=previous[i];});return;}
+  if(rows.some(({agency,base,flow})=>base?.deletedAt||(flow||!base||agencyProjectLocked(base,agencyDirectory[agency])))){
+    error.textContent='所选项目已删除或已有待审核审批流，无法调整项目来源';return;
+  }
+  const rollback=[];
+  const value=source;
+  for(const {agency,base,project} of rows){
+    if(project.contractSource===value)continue;
+    const approvals=agencyProjectFlows(agencyDirectory[agency]);
+    rollback.push(()=>{approvals.pop();});
+    approvals.push(newAgencyProjectFlow({...base,contractSource:value},base));
+  }
+  if(!persistAgencyDirectory()){rollback.reverse().forEach(restore=>restore());return;}
   closeModal();renderAgencyProjectManagement();
-  toast('已更新 '+rows.length+' 个项目的来源');
+  toast('项目来源变更已保存至审批流');
 }
 function reviewAgencyProjectsBatch(event){
   event.preventDefault();
@@ -831,25 +961,40 @@ function reviewAgencyProjectsBatch(event){
   if(!['approved','rejected'].includes(decision)){error.textContent='请选择审核结果';return;}
   applyAgencyProjectReview(selected,decision==='approved');
 }
-function reviewAgencyProject({agency,id},approved){
-  applyAgencyProjectReview([[agency,id]],approved);
+function reviewAgencyProject({agency,id,flowId},approved){
+  applyAgencyProjectReview([[agency,id,flowId]],approved);
 }
 function applyAgencyProjectReview(selected,approved){
   if(portalMode!=='business'||view!=='agency-project-management')return;
-  const projects=[...new Set(selected.map(([agency,id])=>agencyDirectory[agency]?.projects.find(item=>item.id===id)))];
-  if(!projects.length||projects.some(project=>project?.reviewStatus!=='pending')){
-    renderAgencyProjectManagement();toast('项目状态已变化，请重新选择待审核项目');return;
+  const rows=agencyManagementProjectRows(selected.map(key=>JSON.stringify(key)));
+  if(!rows.length||rows.some(({base,flow})=>!base||base.deletedAt||flow?.status!=='pending')){
+    renderAgencyProjectManagement();toast('审批流状态已变化，请重新选择');return;
   }
-  const previous=projects.map(project=>project.enabled);
-  for(const project of projects){
-    project.reviewStatus=approved?'approved':'rejected';project.enabled=approved;
+  const now=new Date().toISOString(),rollback=[];
+  for(const {agency,base,flow} of rows){
+    const previousProject={...base},previousFlow={...flow};
+    rollback.push(()=>{
+      for(const key of Object.keys(base))if(!Object.hasOwn(previousProject,key))delete base[key];
+      for(const key of Object.keys(flow))if(!Object.hasOwn(previousFlow,key))delete flow[key];
+      Object.assign(base,previousProject);Object.assign(flow,previousFlow);
+    });
+    flow.status=approved?'approved':'rejected';flow.reviewedAt=now;flow.reviewedBy=currentOperator;
+    if(approved){
+      const {id,createdAt,createdBy}=base;
+      const data={...flow.project};
+      if(!data.specialQuote&&data.publicPrice>0){
+        data.price=agencyCatalogReferencePrice(data.publicPrice,agencyCatalogDiscount(agency,agencyProjectCategory(agency,data)));
+        data.actualDiscount=agencyCatalogActualDiscount(data.price,data.publicPrice);
+      }
+      const enabled=base.reviewStatus==='approved'?base.enabled!==false:true;
+      Object.assign(base,data,{id,createdAt,createdBy,approvedAt:now,reviewedAt:now,reviewStatus:'approved',enabled});
+    }else if(base.reviewStatus==='pending'){
+      base.reviewStatus='rejected';base.reviewedAt=now;base.enabled=false;
+    }
   }
-  if(!persistAgencyDirectory()){
-    projects.forEach((project,i)=>{project.reviewStatus='pending';project.enabled=previous[i];});
-    return;
-  }
+  if(!persistAgencyDirectory()){rollback.reverse().forEach(restore=>restore());return;}
   renderAgencyProjectManagement();
-  toast(approved?'已通过 '+projects.length+' 个项目，可在任务详情中选用':'已标记 '+projects.length+' 个项目审核不通过');
+  toast(approved?'已审核通过 '+rows.length+' 条审批流':'已驳回 '+rows.length+' 条审批流');
 }
 function agencyButtonAllowed(button){
   const handler=button.getAttribute('onclick')||'';

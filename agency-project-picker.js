@@ -12,7 +12,7 @@ const AGENCY_PROJECT_FIELDS=[
   ['price','机构参考报价（元）',null,true],
   ['actual','机构实际报价（元）',null,true]
 ];
-function agencyProjectFieldsHTML(agency,project){
+function agencyProjectFieldsHTML(agency,project,subIndex){
   const values={...project,'item-type':project?.itemType,type:project?.group,source:project?.contractSource,formula:project?.calculationFormula,attachment:project?.agencyAttachment,actual:project?.actualPrice??project?.price};
   return AGENCY_PROJECT_FIELDS.map(([key,label,rule,required])=>{
     const id='agency-project-'+key,value=values[key]??'';
@@ -22,9 +22,9 @@ function agencyProjectFieldsHTML(agency,project){
       return caption+'<select id="'+id+'" style="width:100%"><option value="">请选择</option>'+options+'</select>';
     }
     const constraints=rule?'maxlength="'+rule+'"':'type="number" min="0" step="0.01"';
-    const behavior=key==='name'?' autocomplete="off" oninput="updateAgencyProjectMatches()"':key==='price'?' oninput="syncAgencyActualQuote()"':key==='actual'?" oninput=\"this.dataset.edited='1'\"":'';
-    const matches=key==='name'?'<div id="agency-project-matches" class="agency-project-matches" data-agency="'+esc(agency||'')+'" hidden></div>':'';
-    return caption+'<input id="'+id+'" style="width:100%" value="'+esc(value)+'" '+constraints+behavior+'>'+matches;
+    const behavior=key==='name'?' autocomplete="off" oninput="updateAgencyProjectMatches()"':key==='method'?' list="agency-project-method-options" oninput="applyAgencyProjectMethod()"':key==='price'?' oninput="syncAgencyActualQuote()"':key==='actual'?" oninput=\"this.dataset.edited='1'\"":'';
+    const matches=key==='name'?'<div id="agency-project-matches" class="agency-project-matches" data-agency="' +esc(agency||'')+'" data-sub-index="'+subIndex+'" hidden></div><button type="button" class="link" id="agency-project-reselect" onclick="reselectAgencyCatalogProject()" hidden>重新选择项目</button>':'';
+    return caption+'<input id="'+id+'" style="width:100%" value="'+esc(value)+'" '+constraints+behavior+'>'+matches+(key==='method'?'<datalist id="agency-project-method-options"></datalist>':'');
   }).join('');
 }
 function readAgencyProjectFields(error){
@@ -49,37 +49,75 @@ function validateAgencyProjectFields(values,error){
 function approvedAgencyProjectsForTask(t,s){
   const agency=s.agency||t.agency;
   const category=productCategoryGroup(t)==='日用'?'日用':'食品';
-  return (agencyDirectory[agency]?.projects||[]).filter(project=>project.reviewStatus==='approved'&&agencyProjectCategory(agency,project)===category);
+  return (agencyDirectory[agency]?.projects||[]).filter(project=>project.reviewStatus==='approved'&&project.enabled!==false&&!project.deletedAt&&agencyProjectCategory(agency,project)===category);
 }
-function approvedAgencyProjectSelectHTML(t,s,index){
-  const projects=approvedAgencyProjectsForTask(t,s);
-  if(!projects.length)return '';
-  const options=projects.map(project=>'<option value="'+esc(project.id)+'">'+esc([project.name,project.method].filter(Boolean).join(' · '))+'</option>').join('');
-  return '<label class="label" for="agency-approved-project">已审核机构项目</label><select id="agency-approved-project" data-sub-index="'+index+'" style="width:100%" onchange="selectApprovedAgencyProject(this)"><option value="">请选择机构项目</option>'+options+'</select>';
+function currentAgencyProjectCatalog(list){
+  const t=task(),s=t?.subs[Number(list.dataset.subIndex)];
+  return s?approvedAgencyProjectsForTask(t,s):[];
 }
-function selectApprovedAgencyProject(select){
-  const t=task(),s=t?.subs[Number(select.dataset.subIndex)];
-  if(!s)return;
-  const project=approvedAgencyProjectsForTask(t,s).find(item=>item.id===select.value);
-  const matches=document.getElementById('agency-project-matches');
-  matches.hidden=true;
-  const agency=s.agency||t.agency;
-  if(!project){
-    for(const key of ['name','method','limit','formula','source','remark','item-type','attachment','type','price','actual']){
-      const field=document.getElementById('agency-project-'+key);
-      field.value='';field.disabled=false;
-    }
+function clearAgencyProjectCatalogValues(method){
+  if(!method.dataset.catalogId)return;
+  delete method.dataset.catalogId;
+  document.getElementById('agency-project-reselect').hidden=true;
+  document.getElementById('agency-project-name').disabled=false;
+  method.disabled=false;
+  for(const key of ['limit','formula','source','remark','item-type','attachment','type','price','actual']){
+    const field=document.getElementById('agency-project-'+key);
+    field.value='';field.disabled=false;
+  }
+}
+function reselectAgencyCatalogProject(){
+  const name=document.getElementById('agency-project-name'),method=document.getElementById('agency-project-method');
+  clearAgencyProjectCatalogValues(method);
+  name.value='';method.value='';
+  updateAgencyProjectMatches();name.focus();
+}
+function updateAgencyProjectMatches(){
+  const input=document.getElementById('agency-project-name'),list=document.getElementById('agency-project-matches');
+  if(!input||!list)return;
+  const method=document.getElementById('agency-project-method'),options=document.getElementById('agency-project-method-options');
+  if(method.dataset.catalogId){clearAgencyProjectCatalogValues(method);method.value='';}
+  const name=input.value.trim(),query=name.toLowerCase(),catalog=currentAgencyProjectCatalog(list);
+  const sameName=catalog.filter(p=>p.name===name);
+  options.innerHTML=sameName.filter(p=>p.method).map(p=>'<option value="'+esc(p.method)+'"></option>').join('');
+  const names=query?[...new Set([...catalog,...REFERENCE_PROJECTS].filter(p=>p.name.toLowerCase().includes(query)).map(p=>p.name))]:[];
+  list.innerHTML=names.map(item=>'<button type="button" class="agency-project-match" data-project-name="'+esc(item)+'" onclick="selectAgencyProjectMatch(this.dataset.projectName)">'+esc(item)+'</button>').join('');
+  list.hidden=!names.length;
+  for(const key of ['method','source','price'])document.getElementById('agency-project-'+key).disabled=false;
+  if(sameName.length){
+    method.value='';
+    document.getElementById('agency-project-price').value='';
+    document.getElementById('agency-project-actual').value='';
     return;
   }
-  document.getElementById('agency-project-name').value=project.name;
-  fillAgencyProjectMatch(project,agency,project.price);
-  for(const [key,value] of [['remark',project.remark],['item-type',project.itemType],['attachment',project.agencyAttachment],['type',project.group]]){
-    document.getElementById('agency-project-'+key).value=value||'';
-  }
+  const preset=REFERENCE_PROJECTS.find(p=>p.name===name);
+  if(preset)fillAgencyProjectMatch(preset,list.dataset.agency);
 }
-function agencyProjectMatches(value){const query=String(value||'').trim().toLowerCase();return query?REFERENCE_PROJECTS.filter(p=>p.name.toLowerCase().includes(query)):[];}
-function updateAgencyProjectMatches(){const input=document.getElementById('agency-project-name'),list=document.getElementById('agency-project-matches');if(!input||!list)return;const catalog=document.getElementById('agency-approved-project');if(catalog)catalog.value='';const matches=agencyProjectMatches(input.value);list.innerHTML=matches.map(p=>`<button type="button" class="agency-project-match" data-project-name="${esc(p.name)}" onclick="selectAgencyProjectMatch(this.dataset.projectName)">${esc(p.name)}</button>`).join('');list.hidden=!matches.length;const matched=matches.find(p=>p.name===input.value.trim());for(const id of ['agency-project-method','agency-project-source','agency-project-price'])document.getElementById(id).disabled=!!matched;if(matched)fillAgencyProjectMatch(matched,list.dataset.agency);}
-function selectAgencyProjectMatch(name){const list=document.getElementById('agency-project-matches'),p=REFERENCE_PROJECTS.find(p=>p.name===name);if(!list||!p)return;document.getElementById('agency-project-name').value=p.name;fillAgencyProjectMatch(p,list.dataset.agency);list.hidden=true;}
+function selectAgencyProjectMatch(name){
+  const list=document.getElementById('agency-project-matches');
+  document.getElementById('agency-project-name').value=name;
+  updateAgencyProjectMatches();list.hidden=true;
+  document.getElementById('agency-project-method').focus();
+}
+function applyAgencyProjectMethod(){
+  const list=document.getElementById('agency-project-matches');
+  const name=document.getElementById('agency-project-name').value.trim(),method=document.getElementById('agency-project-method');
+  const value=method.value.trim();
+  const project=currentAgencyProjectCatalog(list).find(item=>item.name===name&&(item.method||'')===value&&value);
+  if(!project){clearAgencyProjectCatalogValues(method);return;}
+  method.dataset.catalogId=project.id;
+  list.hidden=true;
+  fillAgencyProjectMatch(project,list.dataset.agency,project.price);
+  for(const key of ['name','method','limit','formula','source','price']){
+    document.getElementById('agency-project-'+key).disabled=true;
+  }
+  for(const [key,field] of [['remark','remark'],['item-type','itemType'],['attachment','agencyAttachment'],['type','group']]){
+    const input=document.getElementById('agency-project-'+key);
+    input.value=project[field]||'';
+    input.disabled=key==='remark'||key==='item-type'||!!project[field];
+  }
+  document.getElementById('agency-project-reselect').hidden=false;
+}
 function fillAgencyProjectMatch(p,agency,catalogPrice){document.getElementById('agency-project-method').value=p.method||'';document.getElementById('agency-project-limit').value=p.limit||'';document.getElementById('agency-project-formula').value=p.calculationFormula||'';document.getElementById('agency-project-source').value=catalogPrice===undefined?(p.contractSource||'合同内'):(p.contractSource||'');for(const id of ['agency-project-method','agency-project-source','agency-project-price'])document.getElementById(id).disabled=!!p;const reference=catalogPrice??quotePrice(p,agency),price=document.getElementById('agency-project-price'),actual=document.getElementById('agency-project-actual');if(reference!=null){price.value=Number(reference).toFixed(2);actual.value=price.value;}else{price.value='';actual.value='';price.disabled=false;}}
 function syncAgencyActualQuote(){const price=document.getElementById('agency-project-price'),actual=document.getElementById('agency-project-actual');if(!price||!actual)return;if(!actual.dataset.edited)actual.value=price.value;}
 function projectsLocked(s){const t=task();return !t||isCanceledDetection(s)||!['草稿','接单失败'].includes(t.status);}

@@ -57,7 +57,7 @@ function undoDeleteUploadedReport(i){
 async function confirmReportUpload(taskId,subId){
   const t=tasks.find(t=>t.id===taskId);if(!t||t.status!=='已进单')return;
   const rows=subId?t.subs.filter(s=>s.id===subId&&isActiveSub(t,s)&&canUploadReportSub(s)):t.subs.filter(s=>isActiveSub(t,s)&&canUploadReportSub(s));
-  const error=document.getElementById('report-upload-error'),blobs=[],removed=[],changes=[];
+  const error=document.getElementById('report-upload-error'),blobs=[],removed=[],changes=[],uploadedBy=taskOperationActor();
   if(!rows.length){error.textContent='当前没有可上传报告的子任务';return;}
   for(const [i,s] of rows.entries()){
     const oldFiles=s.reportFiles||[],old=oldFiles[0];
@@ -75,7 +75,7 @@ async function confirmReportUpload(taskId,subId){
     if(!['已出但未出全','已出全','已进单'].includes(status)){error.textContent=`${s.id} 请选择子任务状态`;return;}
     if(!current&&!newFile&&status!=='已进单'){error.textContent=`${s.id} 请先上传报告文件`;return;}
     let next;
-    if(newFile){const id=newReportId();blobs.push({id,file:newFile});next={id,name:newFile.name,size:newFile.size,type:newFile.type,remark:newRemark};removed.push(...oldFiles.map(f=>f.id).filter(Boolean));}
+    if(newFile){const id=newReportId();blobs.push({id,file:newFile});next={id,name:newFile.name,size:newFile.size,type:newFile.type,remark:newRemark,uploadedBy};removed.push(...oldFiles.map(f=>f.id).filter(Boolean));}
     else if(current){next={...current,remark:oldRemark};removed.push(...oldFiles.slice(1).map(f=>f.id).filter(Boolean));}
     else{next=null;if(stagedDelete)removed.push(...oldFiles.map(f=>f.id).filter(Boolean));}
     if(stagedDelete||newFile||oldFiles.length>1||JSON.stringify(next)!==JSON.stringify(old||null)||status!==s.reportStatus)changes.push({s,next,status});

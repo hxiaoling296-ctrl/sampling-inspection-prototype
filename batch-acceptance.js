@@ -101,7 +101,7 @@ async function applyBatchAcceptance(){
   if(batchAction==='核样失败'){const button=document.querySelector('#modal .dialogfooter .primary');button.disabled=true;try{for(const t of eligible)await saveSampleFailureImages(t,values.get(t.id).images);}catch(e){error.textContent='图片保存失败，请检查浏览器存储空间';button.disabled=false;return;}}
   for(const t of eligible){
     const extra=values.get(t.id)||{},next=config.to||extra.next;
-    if(batchAction==='确认接单')t.acceptedAt=new Date().toISOString();
+    if(batchAction==='确认接单')recordMainAcceptance(t);
     if(batchAction==='采样成功'){t.samplingAmount=extra.amount;t.samplingServiceFee=extra.fee;t.samplingRemark=extra.remark;if(extra.imageEntries.length)t.samplingOrderImages=[...(t.samplingOrderImages||[]),...extra.imageEntries.map(({id,file})=>({id,name:file.name,type:file.type,size:file.size}))];}
     if(batchAction==='核样成功'){applySampleCheckChoices(t,{statuses:extra.statuses,dates:extra.days,samples:extra.samples});}
     if(batchAction==='采样失败'){delete t.samplingAmount;delete t.samplingServiceFee;}
