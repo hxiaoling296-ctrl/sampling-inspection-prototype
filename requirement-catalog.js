@@ -185,7 +185,7 @@ function openRequirementProject(id,index=-1){
   const select=(label,key,value,options,required=false)=>'<label class="requirement-project-field"><span>'+(required?marker(true):'')+label+'</span><select name="'+key+'"'+(required?' required':'')+(key==='detectionType'?' onchange="updateRequirementRemark(this)"':'')+'>'+options.map(([option,text])=>'<option value="'+option+'"'+(option===value?' selected':'')+'>'+text+'</option>').join('')+'</select></label>';
   requirementDialog(index<0?'新增检测项目':'编辑检测项目','<p class="requirement-project-path">'+esc(entry.path.join(' / '))+'</p><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="index" value="'+index+'"><div class="requirement-project-fields">'
     +input('检测项目','name',p.name,35,true)
-    +select('项目分类','group',p.group||'国抽项',[['国抽项','国抽'],['与辉要求','与辉要求'],['宣称','宣称项目']],true)
+    +select('项目分类','group',p.group||'国抽项',Object.entries(PROJECT_GROUP_LABELS),true)
     +select('项目类型','itemType',p.itemType||'',[['','请选择'],['单项','单项'],['套餐','套餐']])
     +select('检测类型','detectionType',detectionType,detectionTypes.map(type=>[type,type]),true)
     +input('检测方法','method',p.method,35,true)+input('判定依据/限制','limit',p.limit,100)+input('备注','remark',p.remark,100,requirementProjectNeedsRemark(detectionType))+'</div>','saveRequirementProject(event)');
@@ -206,7 +206,7 @@ function saveRequirementProject(event){
   if(!values.name||!values.method){error.textContent='请填写检测项目和检测方法';return;}
   if(requirementProjectNeedsRemark(values.detectionType)&&!values.remark){error.textContent=values.detectionType+'必须填写备注';return;}
   if(values.name.length>35||values.method.length>35||values.limit.length>100||values.remark.length>100){error.textContent='请按字段字数限制填写检测项目';return;}
-  if(!['国抽项','与辉要求','宣称'].includes(values.group)||!['','单项','套餐'].includes(values.itemType)||!['固定项','选做项','待定项'].includes(values.detectionType)){error.textContent='请选择有效的项目分类和类型';return;}
+  if(!Object.hasOwn(PROJECT_GROUP_LABELS,values.group)||!['','单项','套餐'].includes(values.itemType)||!['固定项','选做项','待定项'].includes(values.detectionType)){error.textContent='请选择有效的项目分类和类型';return;}
   const projects=entry.node.projects;
   if(projects.some((p,i)=>i!==index&&p.name===values.name&&p.group===values.group&&p.method===values.method)){error.textContent='该分类下已存在相同的检测项目';return;}
   const project={...projects[index],...values,selected:true,contractSource:'合同内'};

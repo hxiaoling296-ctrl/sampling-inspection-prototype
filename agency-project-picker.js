@@ -1,10 +1,11 @@
 function canAddAgencyProject(t,s){return !!(t&&s?.sent&&['待接单','待采样','核样中','已进单'].includes(t.status)&&!isReviewed(s)&&!isCanceledDetection(s)&&(s.agencyProjects||[]).length<99);}
+const PROJECT_GROUP_LABELS={'国抽项':'国抽','国抽风险':'国抽风险','与辉要求':'与辉要求','宣称':'宣称'};
 const AGENCY_PROJECT_FIELDS=[
   ['name','检测项目名称',35,true],
   ['item-type','项目类型',['单项','套餐']],
   ['method','检测方法',35],
   ['limit','判定依据 / 限值',100],
-  ['type','项目分类',[['国抽项','国抽'],'与辉要求',['宣称','宣称项目']],true],
+  ['type','项目分类',Object.entries(PROJECT_GROUP_LABELS),true],
   ['source','项目来源',['合同内','合同外']],
   ['remark','项目备注',100],
   ['formula','项目计算公式',100],
@@ -37,7 +38,7 @@ function validateAgencyProjectFields(values,error){
   const money=value=>/^\d+(?:\.\d{1,2})?$/.test(value.trim())&&Number.isFinite(Number(value));
   error.textContent='';
   if(!name.trim())error.textContent='请输入检测项目名称';
-  else if(!['国抽项','与辉要求','宣称'].includes(group))error.textContent='请选择项目分类';
+  else if(!Object.hasOwn(PROJECT_GROUP_LABELS,group))error.textContent='请选择项目分类';
   else if(itemType&&!['单项','套餐'].includes(itemType))error.textContent='请选择有效项目类型';
   else if(contractSource&&!['合同内','合同外'].includes(contractSource))error.textContent='请选择有效项目来源';
   else if(agencyAttachment.length>35)error.textContent='机构附加物最多输入35字';

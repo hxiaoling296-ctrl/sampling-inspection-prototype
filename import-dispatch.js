@@ -1,7 +1,7 @@
-const DISPATCH_IMPORT_HEADERS=['商品编码','抽检类型','任务类型','费用支出方','开票信息-商家发票信息','开票信息-邮箱','报告审核人','检测机构','选择机构原由','派单备注','寄样方式','立项SKU','立项要求分类','检测项目','项目类型','检测方法','判定依据/限值'];
-const DISPATCH_IMPORT_REQUIRED=['商品编码','抽检类型','任务类型','费用支出方','报告审核人','检测机构','寄样方式','立项SKU','立项要求分类','检测项目','项目类型'];
-const DISPATCH_IMPORT_MAIN=['商品编码','抽检类型','任务类型','费用支出方','开票信息-商家发票信息','开票信息-邮箱','检测机构','报告审核人','选择机构原由','派单备注'];
-const DISPATCH_PROJECT_TYPES={'国抽项':'国抽项','国抽':'国抽项','与辉要求':'与辉要求','宣称':'宣称','宣称项目':'宣称'};
+const DISPATCH_IMPORT_HEADERS=['商品编码','任务类型','抽检类型','费用支出方','开票信息-商家发票信息','开票信息-邮箱','寄样方式','立项SKU','计划专场','计划检测规格','项目备注','派单备注'];
+const DISPATCH_IMPORT_REQUIRED=['商品编码','任务类型','抽检类型','费用支出方','寄样方式','立项SKU'];
+const DISPATCH_IMPORT_MAIN=DISPATCH_IMPORT_HEADERS.filter(header=>!['寄样方式','立项SKU','项目备注'].includes(header));
+const DISPATCH_PROJECT_TYPES={'国抽项':'国抽项','国抽':'国抽项','国抽风险':'国抽风险','与辉要求':'与辉要求','宣称':'宣称','宣称项目':'宣称'};
 let dispatchImportRows=[];
 function dispatchImportRecords(matrix){
   const head=(matrix[0]||[]).map(v=>String(v??'').trim().replace(/（.*$/, ''));
@@ -12,7 +12,7 @@ function dispatchImportRecords(matrix){
   return matrix.slice(1).map((row,i)=>({line:i+2,...Object.fromEntries(DISPATCH_IMPORT_HEADERS.map(h=>[h,indexes[h]<0?'':String(row[indexes[h]]??'').trim()]))})).filter(r=>DISPATCH_IMPORT_HEADERS.some(h=>r[h])&&!notePrefixes.some(prefix=>r['商品编码'].startsWith(prefix)));
 }
 function validateDispatchImport(rows){
-  const errors=[],products=new Map(),skuCategories=new Map(),projectKeys=new Set();
+  const errors=[],products=new Map(),skuKeys=new Set();
   if(!rows.length)errors.push('表格中没有任务数据');
   for(const r of rows){
     for(const h of DISPATCH_IMPORT_REQUIRED)if(!r[h])errors.push(`第${r.line}行：请填写${h}`);
@@ -20,21 +20,24 @@ function validateDispatchImport(rows){
     if(code&&!/^(ry|sp)/i.test(code))errors.push(`第${r.line}行：商品编码须以 ry 或 SP 开头`);
     if(r['抽检类型']&&!TYPES.includes(r['抽检类型']))errors.push(`第${r.line}行：抽检类型不在当前选项中`);
     if(r['任务类型']&&!TASK_TYPES.includes(r['任务类型']))errors.push(`第${r.line}行：任务类型不在当前选项中`);
-    if(r['检测机构']&&!agenciesForProductCode(code).includes(r['检测机构']))errors.push(`第${r.line}行：检测机构不属于当前商品类目`);
-    if(r['报告审核人']&&!REVIEWERS.includes(r['报告审核人']))errors.push(`第${r.line}行：报告审核人不在当前选项中`);
     if(r['寄样方式']&&!['商家寄样','机构采样','与辉寄样'].includes(r['寄样方式']))errors.push(`第${r.line}行：寄样方式不在当前选项中`);
     if(r['费用支出方']&&!PAYERS.includes(r['费用支出方']))errors.push(`第${r.line}行：费用支出方不在当前选项中`);
     const invoice={title:r['开票信息-商家发票信息'],taxNumber:r['开票信息-邮箱']};
     if(!invoiceLengthValid(invoice.title,invoice.taxNumber))errors.push(`第${r.line}行：开票信息每项不得超过200字`);
     if(requiresInvoiceInfo(r['费用支出方'])&&(!invoice.title||!invoice.taxNumber))errors.push(`第${r.line}行：请填写商家发票信息和邮箱`);
-    if(r['项目类型']&&!Object.hasOwn(DISPATCH_PROJECT_TYPES,r['项目类型']))errors.push(`第${r.line}行：项目类型只能填国抽项、与辉要求或宣称`);
+    for(const [field,limit] of [['计划专场',35],['计划检测规格',100],['项目备注',100]]){
+      if(r[field].length>limit)errors.push('第'+r.line+'行：'+field+'最多'+limit+'字');
+    }
     if(r['派单备注'].length>200)errors.push(`第${r.line}行：派单备注最多200字`);
     if(code){
       const previous=products.get(code);
       if(previous){for(const h of DISPATCH_IMPORT_MAIN)if(previous[h]!==r[h])errors.push(`第${r.line}行：同一商品编码的${h}须一致`);}
       else products.set(code,r);
-      if(sku){const key=code+'\u0000'+sku,category=skuCategories.get(key);if(category!==undefined&&category!==r['立项要求分类'])errors.push(`第${r.line}行：同一立项SKU的立项要求分类须一致`);else skuCategories.set(key,r['立项要求分类']);const previousShipping=products.get(code+'\u0000'+sku);if(previousShipping&&previousShipping['寄样方式']!==r['寄样方式'])errors.push(`第${r.line}行：同一立项SKU的寄样方式须一致`);else products.set(code+'\u0000'+sku,r);}
-      if(sku&&r['检测项目']){const key=code+'\u0000'+sku+'\u0000'+r['检测项目'];if(projectKeys.has(key))errors.push(`第${r.line}行：同一SKU的检测项目重复`);projectKeys.add(key);}
+      if(sku){
+        const key=JSON.stringify([code,sku]);
+        if(skuKeys.has(key))errors.push('第'+r.line+'行：同一商品的立项SKU重复');
+        skuKeys.add(key);
+      }
     }
   }
   return [...new Set(errors)];
@@ -42,7 +45,7 @@ function validateDispatchImport(rows){
 function openDispatchImport(){
   if(tabFilter!=='全部任务')return;
   dispatchImportRows=[];
-  document.getElementById('modal').innerHTML=`<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dispatch-import-title" style="width:1000px"><div class="dialoghead"><h2 id="dispatch-import-title">导入数据派单</h2><button aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>请使用下方 Excel 模板填写。每行对应一个立项 SKU 的一个检测项目；同一商品编码的多行合并为一个主任务，不同 SKU 分别生成子任务。同一商品的主任务信息须一致。商家或二者皆有支出费用时，商家发票信息和邮箱均须填写。确认后任务直接进入待接单。</p><button onclick="downloadDispatchImportTemplate()">下载 Excel 模板</button><label class="label" for="dispatch-import-file">选择 Excel 或 CSV 文件</label><input id="dispatch-import-file" type="file" accept=".xlsx,.csv" onchange="readDispatchImport(this.files[0])"><div id="dispatch-import-preview" class="tablewrap"></div><div id="dispatch-import-error" class="error" role="alert"></div></div><div class="dialogfooter"><button onclick="closeModal()">取消</button><button class="primary" onclick="applyDispatchImport()">确认导入并派单</button></div></section></div>`;
+  document.getElementById('modal').innerHTML=`<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dispatch-import-title" style="width:1000px"><div class="dialoghead"><h2 id="dispatch-import-title">导入数据创建</h2><button aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>请使用下方 Excel 模板填写。每行对应一个立项 SKU。同一商品编码的多行合并为一个主任务，每个 SKU 分别生成子任务。同一商品的主任务信息须一致。商家或二者皆有支出费用时，商家发票信息和邮箱均须填写。导入后生成草稿，可在任务详情中补充立项要求分类和检测项目。</p><button onclick="downloadDispatchImportTemplate()">下载 Excel 模板</button><label class="label" for="dispatch-import-file">选择 Excel 或 CSV 文件</label><input id="dispatch-import-file" type="file" accept=".xlsx,.csv" onchange="readDispatchImport(this.files[0])"><div id="dispatch-import-preview" class="tablewrap"></div><div id="dispatch-import-error" class="error" role="alert"></div></div><div class="dialogfooter"><button onclick="closeModal()">取消</button><button class="primary" onclick="applyDispatchImport()">确认导入并创建</button></div></section></div>`;
 }
 function downloadDispatchImportTemplate(){
   const a=document.createElement('a');a.href='./导入数据派单模板.xlsx';a.download='导入数据派单模板.xlsx';a.click();
@@ -63,22 +66,22 @@ function applyDispatchImport(){
   const error=document.getElementById('dispatch-import-error');if(!error)return;
   const issues=validateDispatchImport(dispatchImportRows);if(issues.length){error.textContent=issues.slice(0,8).join('；');return;}
   const products=new Map();for(const row of dispatchImportRows){const list=products.get(row['商品编码'])||[];list.push(row);products.set(row['商品编码'],list);}
-  const fresh=[],assignments=[];
-  for(const rows of products.values()){
-    const first=rows[0],agency=first['检测机构'];
-    const t=newTask(first['商品编码'],first['抽检类型'],first['任务类型']);
-    t.reason='';t.payer=first['费用支出方'];setInvoiceFields(t,first['开票信息-商家发票信息'],first['开票信息-邮箱']);t.subs=[];
-    const skus=new Map();
-    for(const row of rows){
-      const sku=row['立项SKU'];let sub=skus.get(sku);
-      if(!sub){const index=skus.size+1;sub={id:t.id+'-'+String(index).padStart(2,'0'),standard:productExecutionStandards(t).join('、'),category:row['立项要求分类'],shippingMethod:row['寄样方式'],projects:[],agencyProjects:[],fields:{sku,rush:'否'},payer:'',merchant:'',yuhui:'',reportIssued:false,sent:false};skus.set(sku,sub);t.subs.push(sub);}
-      const project={name:row['检测项目'],method:row['检测方法'],limit:row['判定依据/限值'],group:DISPATCH_PROJECT_TYPES[row['项目类型']],itemType:'',selected:true,contractSource:'合同内'};
-      sub.projects.push(project);
-    }
-    assignments.push({task:t,agency,reviewer:first['报告审核人'],reason:first['选择机构原由'],shippingMethods:Object.fromEntries(t.subs.map(sub=>[sub.id,sub.shippingMethod])),dispatchRemark:first['派单备注']});
-    fresh.push(t);
-  }
-  try{checkDispatchNumberCapacity(assignments);for(const {task,agency,reviewer,reason,shippingMethods,dispatchRemark} of assignments)applyDispatchToTask(task,{agency,reviewer,reason,shippingMethods,dispatchRemark});}
-  catch(e){error.textContent=e.message;return;}
-  tasks.unshift(...fresh);save();dispatchImportRows=[];closeModal();tabFilter='确认接单中';query='';showList();toast(`导入并派单成功：${fresh.length} 个主任务进入待接单`);
+  const fresh=[...products.values()].map(rows=>{
+    const first=rows[0],task=newTask(first['商品编码'],first['抽检类型'],first['任务类型'],rows.map(row=>row['立项SKU']));
+    task.reason='';
+    task.payer=first['费用支出方'];
+    setInvoiceFields(task,first['开票信息-商家发票信息'],first['开票信息-邮箱']);
+    task.dispatchRemark=first['派单备注'];
+    task.plannedSession=first['计划专场'];
+    task.plannedInspectionSpec=first['计划检测规格'];
+    task.subs.forEach((sub,index)=>{
+      sub.category='';
+      sub.projects=[];
+      sub.shippingMethod=rows[index]['寄样方式'];
+      sub.importedProjectRemark=rows[index]['项目备注'];
+    });
+    return task;
+  });
+  tasks.unshift(...fresh);save();dispatchImportRows=[];closeModal();tabFilter='待派单';query='';showList();
+  toast('已导入并创建 '+fresh.length+' 个草稿主任务');
 }

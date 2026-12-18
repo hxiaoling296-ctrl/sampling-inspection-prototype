@@ -207,7 +207,7 @@ function renderAgencyPage(page,html){
 }
 function showAgencyLogin(){
   const examples=agencyDemo.map(([agency,admin,member])=>'<p>'+esc(agency)+'<br>管理员 '+admin+' · 成员 '+member+'</p>').join('');
-  renderAgencyPage('login','<div class="agency-card agency-login"><h1>手机号授权登录</h1><form class="agency-form" onsubmit="loginAgency(event)"><label>手机号或账号<input name="phone" type="text" maxlength="11" autocomplete="username" required></label><label>验证码<input name="code" inputmode="numeric" maxlength="6" autocomplete="off" required></label><label class="agency-inline"><input name="consent" type="checkbox" required>同意使用手机号识别机构和成员身份</label><p class="error" role="alert"></p><button class="primary">授权登录</button></form><details class="agency-examples" open><summary>演示账号与验证码</summary>'+'<p>平台管理员账号 admin 或 '+platformAdmin.phone+'</p>'+examples+'<p>演示验证码 123456</p></details></div>');
+  renderAgencyPage('login','<div class="agency-card agency-login"><h1>手机号授权登录</h1><form class="agency-form" onsubmit="loginAgency(event)"><label>手机号或账号<input name="phone" type="text" maxlength="11" autocomplete="username" required></label><label>验证码<input name="code" inputmode="numeric" maxlength="6" autocomplete="off" required></label><label class="agency-inline"><input name="consent" type="checkbox" required>同意使用手机号识别机构和成员身份</label><label class="agency-inline"><input name="acceptPolicies" type="checkbox" required>阅读并接受与辉同行用户协议和隐私政策</label><p class="error" role="alert"></p><button class="primary">授权登录</button></form><details class="agency-examples" open><summary>演示账号与验证码</summary>'+'<p>平台管理员账号 admin 或 '+platformAdmin.phone+'</p>'+examples+'<p>演示验证码 123456</p></details></div>');
 }
 function loginAgency(event){
   event.preventDefault();
@@ -216,6 +216,7 @@ function loginAgency(event){
   const account=findAgencyAccount(phone);
   if(account?.member.status==='deleted'){error.textContent='该成员已删除，请联系机构管理员恢复';return;}
   if(!account){error.textContent='手机号未获机构授权';return;}
+  if(!data.has('acceptPolicies')){error.textContent='请阅读并接受与辉同行用户协议和隐私政策';return;}
   if(data.get('code')!=='123456'||!data.has('consent')){error.textContent='请确认授权并填写正确的演示验证码';return;}
   agencyPhone=phone==='admin'?platformAdmin.phone:phone;
   selectedAgency='';selectedCategory='';agencyProjectQuery='';
@@ -518,8 +519,8 @@ function agencyCatalogFieldsHTML(agency,project,category){
   const actual=agencyCatalogActualDiscount(price,project?.publicPrice);
   const fields=Object.fromEntries(agencyCatalogFields.map(([key,label,rule,required])=>{
     const id='agency-catalog-'+key,value=values[key]??'';
-    const mandatory=required;
-    const marker=required?'<span class="required-star" aria-hidden="true"'+(mandatory?'':' hidden')+'>*</span>':'';
+    const mandatory=required||(key==='remark'&&special);
+    const marker=(required||key==='remark')?'<span class="required-star" aria-hidden="true"'+(mandatory?'':' hidden')+'>*</span>':'';
     const caption='<label class="label" for="'+id+'">'+marker+label+'</label>';
     if(Array.isArray(rule))return [key,caption+'<select id="'+id+'" name="'+key+'" style="width:100%"'+(mandatory?' required':'')+'><option value=""'+(mandatory?' disabled'+(rule.includes(value)?'':' selected'):'')+'>请选择</option>'+rule.map(option=>'<option'+(option===value?' selected':'')+'>'+option+'</option>') .join('')+'</select>'];
     const suggestions=key==='name'?' list="agency-catalog-names" oninput="matchAgencyCatalogProject(this)"':'';
@@ -547,6 +548,8 @@ function updateAgencyCatalogQuote(form){
   form.querySelector('label[for="agency-catalog-formula"] .required-star').hidden=!fields.formula.required;
   fields.price.readOnly=!custom;
   fields.price.required=custom;
+  fields.remark.required=custom;
+  form.querySelector('label[for="agency-catalog-remark"] .required-star').hidden=!custom;
   const publicPrice=Number(fields.publicPrice.value);
   if(!custom)fields.price.value=publicPrice>0?agencyCatalogReferencePrice(publicPrice,Number(fields.discount.value)).toFixed(2):'';
   const actual=fields.price.value===''?null:agencyCatalogActualDiscount(Number(fields.price.value),publicPrice);
@@ -562,6 +565,7 @@ function validateAgencyCatalogFields(values,error,agency,category){
   else if(formula.length>100)error.textContent='项目计算公式最多100字';
   else if(!/^\d+$/.test(cycleDays)||!Number.isSafeInteger(Number(cycleDays))||Number(cycleDays)<1)error.textContent='检测周期须填写正整数天数';
   else if(!money(publicPrice)||Number(publicPrice)<=0)error.textContent='机构公开价须大于 0，最多两位小数';
+  else if(specialQuote&&!remark.trim())error.textContent='特殊报价须填写项目备注';
   else if(specialQuote&&!money(price))error.textContent='请填写有效的特殊参考报价，最多两位小数';
   else if(!agencyProjectSources.includes(source))error.textContent='请选择项目来源';
   else if(!['','单项','套餐'].includes(itemType))error.textContent='请选择有效的项目类型';

@@ -46,7 +46,7 @@ function validateImport(rows){
     if(!['待采样','核样中'].includes(target)&&!direct)errors.push(line+'主任务状态只能更新为采样中、核样中，或由待采样/核样中直接进单');
     if(r['寄样方式']&&!SHIPPING_METHODS.includes(r['寄样方式']))errors.push(line+'寄样方式不在当前选项中');
     if(r['样品量'].length>100||r['寄样地址'].length>200)errors.push(line+'样品量最多100字，寄样地址最多200字');
-    if(r['项目类型']&&!Object.hasOwn(DISPATCH_PROJECT_TYPES,r['项目类型']))errors.push(line+'项目类型只能填国抽项、与辉要求或宣称');
+    if(r['项目类型']&&!Object.hasOwn(DISPATCH_PROJECT_TYPES,r['项目类型']))errors.push(line+'项目类型只能填国抽项、国抽风险、与辉要求或宣称');
     for(const field of ['采样金额','采样服务费','机构参考报价','机构实际报价'])if(r[field]&&!/^\d+(?:\.\d{1,2})?$/.test(r[field]))errors.push(line+field+'须为非负金额，最多两位小数');
     if(r['附加物备注'].length>35)errors.push(line+'附加物备注最多35字');
     if(r['检测机构']&&!agencyAllowedForTask(t,r['检测机构']))errors.push(line+'检测机构不属于当前商品类目');
