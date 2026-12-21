@@ -1,5 +1,5 @@
 function canAddAgencyProject(t,s){return !!(t&&s?.sent&&['待接单','待采样','核样中','已进单'].includes(t.status)&&!isReviewed(s)&&!isCanceledDetection(s)&&(s.agencyProjects||[]).length<99);}
-const PROJECT_GROUP_LABELS={'国抽项':'国抽','国抽风险':'国抽风险','与辉要求':'与辉要求','宣称':'宣称'};
+const PROJECT_GROUP_LABELS={'国抽项':'国抽项','国抽风险':'国抽风险','与辉要求':'与辉要求','宣称':'宣称'};
 const AGENCY_PROJECT_FIELDS=[
   ['name','检测项目名称',35,true],
   ['item-type','项目类型',['单项','套餐']],
