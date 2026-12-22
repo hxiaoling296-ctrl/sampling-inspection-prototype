@@ -96,21 +96,109 @@ for(const config of Object.values(agencyDirectory)){
   }
   config.permissionLayout=3;
 }
+function agencyMemberCanLogin(member){
+  const changingPhone=member.pendingApproval?.phone&&member.pendingApproval.phone!==member.phone;
+  return !changingPhone&&(!member.status||member.status==='active');
+}
+function agencyMemberStatusLabel(member){
+  if(member.status==='deleted')return '已删除';
+  if(member.pendingApproval)return '待审核';
+  if(member.status==='rejected')return '审核不通过';
+  return '已启用';
+}
+function agencyAuthorizationField(previous,required=true){
+  return '<label><span>'+(required?'<span class="required-star" aria-hidden="true">*</span>':'')+'授权文件图片</span><input type="file" name="authorizationImage" accept="image/*"'+(previous||!required?'':' required')+'></label>'
+    +(previous?agencyAuthorizationPreview(previous):'');
+}
+function agencyAuthorizationPreview(image){
+  return image?'<button type="button" class="link" data-image="'+esc(image.id)+'" onclick="previewAgencyAuthorization(this.dataset.image)">查看授权图片</button>':'';
+}
+async function previewAgencyAuthorization(id){
+  const preview=window.open('','_blank');
+  if(!preview){toast('浏览器阻止了预览窗口');return;}
+  try{
+    const blob=await loadReportBlob(id);
+    if(!blob)throw Error('Missing image');
+    const url=URL.createObjectURL(blob);
+    preview.location.href=url;
+    setTimeout(()=>URL.revokeObjectURL(url),300000);
+  }catch(error){preview.close();toast('无法读取授权图片');}
+}
+async function uploadAgencyAuthorization(form,file,previous){
+  const error=form.querySelector('.error');
+  if(!file?.size){
+    if(previous)return previous;
+    error.textContent='请上传授权文件图片';return null;
+  }
+  if(!/^image\/(png|jpeg|gif|webp|bmp|avif|x-ms-bmp|x-icon|vnd.microsoft.icon)$/i.test(file.type)){
+    error.textContent='请选择常见格式的图片文件，如 PNG、JPG 或 WebP';return null;
+  }
+  const submit=form.querySelector('button.primary'),id=newReportId();
+  if(submit.disabled)return null;
+  submit.disabled=true;
+  try{
+    if(previous&&await sameAgencyAuthorization(file,previous))return previous;
+    await saveReportBlobs([{id,file}]);
+    return {id,name:file.name};
+  }catch(cause){error.textContent='授权图片保存失败';return null;}
+  finally{submit.disabled=false;}
+}
+async function sameAgencyAuthorization(file,previous){
+  try{
+    const stored=await loadReportBlob(previous.id);
+    if(!stored||stored.size!==file.size)return false;
+    const [original,current]=await Promise.all([stored.arrayBuffer(),file.arrayBuffer()]);
+    const proposed=new Uint8Array(current);
+    return new Uint8Array(original).every((byte,index)=>byte===proposed[index]);
+  }catch(error){return false;}
+}
+function discardAgencyAuthorization(image,previous){
+  if(image&&image!==previous)removeReportBlobs([image.id]).catch(()=>{});
+}
 function agencyIdentity(phone=agencyPhone){
   const identity=findAgencyAccount(phone);
-  return identity?.member.status==='deleted'?null:identity;
+  return identity&&agencyMemberCanLogin(identity.member)?identity:null;
 }
 function findAgencyAccount(phone){
   if(phone===platformAdmin.phone||phone==='admin')return {member:platformAdmin};
+  let fallback=null;
   for(const [agency,config] of Object.entries(agencyDirectory)){
-    const member=config.members.find(item=>item.phone===phone);
-    if(member)return {agency,config,member};
+    for(const member of config.members){
+      if(member.phone!==phone)continue;
+      const match={agency,config,member};
+      if(agencyMemberCanLogin(member))return match;
+      if(!fallback||fallback.member.status==='deleted')fallback=match;
+    }
   }
-  return null;
+  return fallback;
 }
-function agencyMemberRights({config,member}){
+function agencyMemberKey(member){return member.id||member.phone;}
+const duplicateAgencyMemberPhoneMessage='该手机号已存在，请重新输入';
+function agencyEnabledPhoneTaken(phone,ignoreMember){
+  return phone===platformAdmin.phone||Object.values(agencyDirectory).some(config=>config.members.some(member=>
+    member!==ignoreMember&&member.phone===phone&&(!member.status||member.status==='active')));
+}
+function checkAgencyMemberPhone(input){
+  const form=input.form,error=form.querySelector('.error');
+  const key=form.elements.originalMember?.value;
+  const current=key?agencyManager()?.config.members.find(item=>agencyMemberKey(item)===key):null;
+  const phone=input.value.trim();
+  const duplicate=/^1\d{10}$/.test(phone)&&agencyEnabledPhoneTaken(phone,current);
+  input.setCustomValidity(duplicate?duplicateAgencyMemberPhoneMessage:'');
+  if(duplicate||error.textContent===duplicateAgencyMemberPhoneMessage)error.textContent=duplicate?duplicateAgencyMemberPhoneMessage:'';
+}
+function agencyMemberPhoneTaken(phone,ignoreMember){
+  const account=findAgencyAccount(phone);
+  if(account&&account.member!==ignoreMember)return true;
+  return Object.values(agencyDirectory).some(config=>config.members.some(member=>
+    member!==ignoreMember&&member.status!=='deleted'&&member.pendingApproval?.phone===phone));
+}
+function agencyMemberCategory(agency,member){
+  return member.category||agencyDirectory[agency]?.roles?.find(role=>role.id===member.roleId)?.category||agencyProjectCategories(agency)[0];
+}
+function agencyMemberRights({agency,config,member}){
   if(!member.roleId)return member.rights||[];
-  const role=config?.roles?.find(item=>item.id===member.roleId&&item.category===member.category);
+  const role=config?.roles?.find(item=>item.id===member.roleId&&item.category===agencyMemberCategory(agency,member));
   return role?.rights||[];
 }
 function agencyGranted(right){
@@ -131,7 +219,7 @@ function agencyScopes(identity){
   const platform=identity.member.role==='platform';
   const agencies=platform?Object.keys(agencyDirectory):[identity.agency];
   return agencies.flatMap(agency=>{
-    const categories=!platform&&identity.member.category?[identity.member.category]:agencyProjectCategories(agency);
+    const categories=platform?agencyProjectCategories(agency):[agencyMemberCategory(agency,identity.member)];
     return categories.map(category=>({agency,category}));
   });
 }
@@ -152,14 +240,14 @@ function switchManagedAgency(index){
   const identity=agencyIdentity();
   if(!identity||portalMode!=='agency'||view!=='agency-page'||!['permissions','projects'].includes(agencyPage))return;
   const scope=agencyScopes(identity)[Number(index)];if(!scope)return;
-  selectedAgency=scope.agency;selectedCategory=scope.category;agencyProjectQuery='';
+  selectedAgency=scope.agency;selectedCategory=scope.category;clearAgencyProjectFilters();
   resetManagementPage('permissions');resetManagementPage('agencyProjects');
   if(agencyPage==='permissions')showAgencyPermissions();else showAgencyProjects();
 }
 function agencyTaskVisible(t){
   const member=agencyIdentity();
   if(!t||!member||!(t.dispatchedAt||t.subs.some(s=>s.sent)))return false;
-  return member.member.role==='platform'||(t.agency===member.agency&&(!member.member.category||productCategoryGroup(t)===member.member.category));
+  return member.member.role==='platform'||(t.agency===member.agency&&productCategoryGroup(t)===agencyMemberCategory(member.agency,member.member));
 }
 function persistAgencyDirectory(){
   try{localStorage.setItem(agencyAccessKey,JSON.stringify(agencyDirectory));return true;}
@@ -216,10 +304,11 @@ function loginAgency(event){
   const account=findAgencyAccount(phone);
   if(account?.member.status==='deleted'){error.textContent='该成员已删除，请联系机构管理员恢复';return;}
   if(!account){error.textContent='手机号未获机构授权';return;}
+  if(!agencyMemberCanLogin(account.member)){error.textContent='当前成员'+agencyMemberStatusLabel(account.member)+'，暂无法登录';return;}
   if(!data.has('acceptPolicies')){error.textContent='请阅读并接受与辉同行用户协议和隐私政策';return;}
   if(data.get('code')!=='123456'||!data.has('consent')){error.textContent='请确认授权并填写正确的演示验证码';return;}
   agencyPhone=phone==='admin'?platformAdmin.phone:phone;
-  selectedAgency='';selectedCategory='';agencyProjectQuery='';
+  selectedAgency='';selectedCategory='';clearAgencyProjectFilters();
   try{sessionStorage.setItem(agencySessionKey,agencyPhone);}catch(e){}
   showAgencyList();
 }
@@ -256,56 +345,56 @@ function changeManagementPageSize(key,value){
   if(!state||![3,5,10,20,50].includes(size))return;
   state.size=size;state.page=1;state.render();
 }
-function showAgencyPermissions(selectedPhone=''){
+function showAgencyPermissions(selectedMember=''){
   const identity=agencyManagedIdentity();
   if(portalMode!=='agency'||!identity||!agencyAllowed('permissions'))return;
   const manager=agencyManager();
   const {config,member,category}=identity;
-  const members=config.members.filter(item=>!item.category||item.category===category);
+  const members=config.members.filter(item=>item.status!=='deleted'&&agencyMemberCategory(identity.agency,item)===category);
   const platform=member.role==='platform';
   const adminTools=platform?'<div class="toolbar"><button class="primary" onclick="openAgencyAdminEditor(true)">新增机构</button><button onclick="openAgencyAdminEditor(false)">新增机构管理员</button></div>':'';
   const canAdd=!!manager&&agencyAllowed('permissions:addMember');
   const canSave=!!manager&&agencyAllowed('permissions:saveMember');
-  const editable=manager&&agencyAllowed('permissions:editMember')?members.filter(item=>item.status!=='deleted'&&item.role!=='admin'&&(platform||member.role==='admin'||item.role==='member')):[];
-  const chosen=editable.find(item=>item.phone===selectedPhone);
+  const editable=manager&&agencyAllowed('permissions:editMember')?members.filter(item=>!item.pendingApproval&&item.role!=='admin'&&(platform||member.role==='admin'||item.role==='member')):[];
+  const chosen=editable.find(item=>agencyMemberKey(item)===selectedMember);
   const roles=(config.roles||[]).filter(item=>item.category===category);
   const assignableRoles=roles.filter(item=>item.rights.every(agencyGranted));
-  const page=managementPage(members,'permissions',()=>showAgencyPermissions(selectedPhone));
+  const page=managementPage(members,'permissions',()=>showAgencyPermissions(selectedMember));
   const list=page.rows.map(item=>{
-    const phone=esc(item.phone),deleted=item.status==='deleted';
-    const edit=editable.includes(item)?'<button type="button" class="link" data-phone="'+phone+'" onclick="showAgencyPermissions(this.dataset.phone)">编辑</button>':'';
+    const phone=esc(item.phone),key=esc(agencyMemberKey(item)),deleted=item.status==='deleted';
+    const edit=editable.includes(item)?'<button type="button" class="link" data-member="'+key+'" onclick="showAgencyPermissions(this.dataset.member)">编辑</button>':'';
     const action=deleted?'恢复成员':'删除成员';
     const statusButton=canChangeAgencyMemberStatus(manager,item,deleted)
-      ?'<button type="button" class="link" data-phone="'+phone+'" onclick="openAgencyMemberStatus(this.dataset.phone,'+deleted+')">'+action+'</button>':'';
-    return '<tr><td>'+esc(item.name)+'</td><td>'+phone+'</td><td>'+esc(roles.find(role=>role.id===item.roleId)?.name||agencyRoleNames[item.role])+'</td><td>'+(deleted?'已删除':'已启用')+'</td><td><div class="actions project-review-actions">'+edit+statusButton+'</div></td></tr>';
+      ?'<button type="button" class="link" data-member="'+key+'" onclick="openAgencyMemberStatus(this.dataset.member,'+deleted+')">'+action+'</button>':'';
+    return '<tr><td>'+esc(item.name)+'</td><td>'+phone+'</td><td>'+esc(roles.find(role=>role.id===item.roleId)?.name||agencyRoleNames[item.role])+'</td><td>'+agencyMemberStatusLabel(item)+(item.status==='active'&&item.reviewStatus==='rejected'?'（修改审核不通过）':'')+'</td><td>'+agencyAuthorizationPreview(item.pendingApproval?.authorizationImage||item.authorizationImage)+'</td><td><div class="actions project-review-actions">'+edit+statusButton+'</div></td></tr>';
   }).join('');
   const roleOptions=Object.entries(agencyRoleNames).filter(([id])=>id==='member'||id==='subadmin'&&(platform||member.role==='admin')).map(([id,label])=>'<option value="'+id+'" '+(chosen?.role===id?'selected':'')+'>'+label+'</option>').join('');
   const roleOptionsHTML=assignableRoles.map(role=>'<option value="'+esc(role.id)+'"'+(chosen?.roleId===role.id?' selected':'')+'>'+esc(role.name)+'</option>').join('');
   const binding='<label>权限角色<select name="roleId" '+(chosen&&!chosen.roleId?'':'required')+'>'+((chosen&&!chosen.roleId)?'<option value="">沿用原有权限</option>':'<option value="">请选择角色</option>')+roleOptionsHTML+'</select></label>';
   const systemRoleRow='<tr><td>'+systemAgencyRole.name+'</td><td>全部页面及操作权限</td></tr>';
   const roleRows=roles.map(role=>{
-    const id=esc(role.id),bound=config.members.some(item=>item.roleId===role.id);
+    const id=esc(role.id),bound=config.members.some(item=>item.roleId===role.id||item.pendingApproval?.roleId===role.id);
     return '<tr><td>'+esc(role.name)+'</td><td><div class="actions project-review-actions"><button type="button" class="link" data-role="'+id+'" onclick="openAgencyRoleEditor(this.dataset.role)">编辑权限</button><button type="button" class="link" data-role="'+id+'" onclick="openAgencyRoleDelete(this.dataset.role)"'+(bound?' disabled title="角色已绑定成员"':'')+'>删除角色</button></div></td></tr>';
   }).join('');
   const roleSettings=manager&&member.role!=='subadmin'?'<section class="agency-card"><h2>角色设置</h2><div class="toolbar"><button type="button" class="primary" onclick="openAgencyRoleEditor()">新增角色</button></div><table><thead><tr><th>角色名称</th><th>操作</th></tr></thead><tbody>'+systemRoleRow+roleRows+'</tbody></table></section>':'';
-  renderAgencyPage('permissions','<h1>权限管理</h1>'+agencyScopeHTML(identity)+adminTools+roleSettings+'<div class="agency-grid"><section class="agency-card"><h2>机构成员</h2><table><thead><tr><th>姓名</th><th>手机号</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>'+(list||'<tr><td class="empty" colspan="5">暂无机构成员</td></tr>')+'</tbody></table>'+page.footer+'</section>'+(chosen||canAdd?'<section class="agency-card"><h2>'+(chosen?'编辑成员':'添加登录成员')+'</h2><form class="agency-form" onsubmit="saveAgencyMember(event)">'+agencyField('姓名','name',chosen?.name,'maxlength="30" required')+agencyField('手机号','phone',chosen?.phone,'type="tel" inputmode="numeric" maxlength="11" required '+(chosen?'readonly':''))+'<label>成员类型<select name="role">'+roleOptions+'</select></label>'+binding+'<p class="error" role="alert"></p><div>'+(canSave?'<button class="primary">保存成员</button>':'')+' '+(canAdd?'<button type="button" onclick="showAgencyPermissions()">添加新成员</button>':'')+'</div></form></section>':'')+'</div>');
+  renderAgencyPage('permissions','<h1>权限管理</h1>'+agencyScopeHTML(identity)+adminTools+roleSettings+'<div class="agency-grid"><section class="agency-card"><h2>机构成员</h2><table><thead><tr><th>姓名</th><th>手机号</th><th>角色</th><th>状态</th><th>授权文件图片</th><th>操作</th></tr></thead><tbody>'+(list||'<tr><td class="empty" colspan="6">暂无机构成员</td></tr>')+'</tbody></table>'+page.footer+'</section>'+(chosen||canAdd?'<section class="agency-card"><h2>'+(chosen?'编辑成员':'添加登录成员')+'</h2><form class="agency-form" onsubmit="saveAgencyMember(event)">'+agencyField('姓名','name',chosen?.name,'maxlength="30" required')+agencyField('手机号','phone',chosen?.phone,'type="tel" inputmode="numeric" maxlength="11" required oninput="checkAgencyMemberPhone(this)"')+(chosen?'<input type="hidden" name="originalMember" value="'+esc(agencyMemberKey(chosen))+'">':'')+'<label>成员类型<select name="role">'+roleOptions+'</select></label>'+binding+agencyAuthorizationField(chosen?.authorizationImage,!chosen)+'<p class="error" role="alert"></p><div>'+(canSave?'<button class="primary">'+(chosen?'保存修改':'提交审核')+'</button>':'')+' '+(chosen?'<button type="button" onclick="showAgencyPermissions()">取消编辑</button>':'')+'</div></form></section>':'')+'</div>');
 }
 function canChangeAgencyMemberStatus(manager,member,restore){
   if(!manager||!member||manager.member.phone===member.phone)return false;
-  if(member.category&&member.category!==manager.category)return false;
+  if(agencyMemberCategory(manager.agency,member)!==manager.category)return false;
   if(member.role==='admin'&&manager.member.role!=='platform')return false;
   if(manager.member.role==='subadmin'&&member.role!=='member')return false;
   return (member.status==='deleted')===restore&&agencyAllowed('permissions:'+(restore?'restoreMember':'deleteMember'));
 }
-function openAgencyMemberStatus(phone,restore){
-  const manager=agencyManager(),member=manager?.config.members.find(item=>item.phone===phone);
+function openAgencyMemberStatus(key,restore){
+  const manager=agencyManager(),member=manager?.config.members.find(item=>agencyMemberKey(item)===key);
   if(agencyPage!=='permissions'||!canChangeAgencyMemberStatus(manager,member,restore))return;
   const title=restore?'恢复成员':'删除成员';
   const message='确定'+(restore?'恢复':'删除')+'成员「'+esc(member.name)+'」吗？'+(restore?'恢复后可重新登录。':'删除后该成员无法登录。');
-  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-member-status-title" style="width:480px"><div class="dialoghead"><h2 id="agency-member-status-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>'+message+'</p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button type="button" class="primary" data-phone="'+esc(phone)+'" onclick="confirmAgencyMemberStatus(this.dataset.phone,'+restore+')">'+(restore?'确认恢复':'确认删除')+'</button></div></section></div>';
+  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-member-status-title" style="width:480px"><div class="dialoghead"><h2 id="agency-member-status-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><div class="dialogbody"><p>'+message+'</p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button type="button" class="primary" data-member="'+esc(key)+'" onclick="confirmAgencyMemberStatus(this.dataset.member,'+restore+')">'+(restore?'确认恢复':'确认删除')+'</button></div></section></div>';
 }
-function confirmAgencyMemberStatus(phone,restore){
-  const manager=agencyManager(),member=manager?.config.members.find(item=>item.phone===phone);
+function confirmAgencyMemberStatus(key,restore){
+  const manager=agencyManager(),member=manager?.config.members.find(item=>agencyMemberKey(item)===key);
   if(agencyPage!=='permissions'||!canChangeAgencyMemberStatus(manager,member,restore))return;
   const previous=member.status;
   member.status=restore?'active':'deleted';
@@ -335,7 +424,7 @@ function saveAgencyRole(event){
   if(id&&!current)return;
   if(!name||name.length>30){error.textContent='请输入不超过30字的角色名称';return;}
   const normalizedName=name.normalize('NFKC').toLowerCase();
-  if(normalizedName===systemAgencyRole.name||roles.some(item=>item.id!==id&&item.name.trim().normalize('NFKC').toLowerCase()===normalizedName)){
+  if(normalizedName===systemAgencyRole.name||roles.some(item=>item.category===category&&item.id!==id&&item.name.trim().normalize('NFKC').toLowerCase()===normalizedName)){
     error.textContent='已存在同名角色';return;
   }
   const rights=[...new Set(data.getAll('right').filter(key=>agencyRightLabels.has(key)&&agencyGranted(key)))];
@@ -350,7 +439,7 @@ function agencyRoleDeletion(id){
   const {config,category}=identity;
   const role=config.roles?.find(item=>item.id===id&&item.category===category);
   if(!role)return null;
-  if(config.members.some(item=>item.roleId===id)){toast('角色已绑定成员，无法删除');return null;}
+  if(config.members.some(item=>item.roleId===id||item.pendingApproval?.roleId===id)){toast('角色已绑定成员，无法删除');return null;}
   return {config,role};
 }
 function openAgencyRoleDelete(id){
@@ -367,53 +456,83 @@ function confirmAgencyRoleDelete(id){
   closeModal();showAgencyPermissions();toast('角色已删除');
 }
 function openAgencyAdminEditor(createAgency){
-  if(agencyPage!=='permissions'||agencyManager()?.member.role!=='platform')return;
+  if(!(createAgency&&portalMode==='business'&&view==='inspection-agencies')&&(agencyPage!=='permissions'||agencyManager()?.member.role!=='platform'))return;
   const title=createAgency?'新增机构':'新增机构管理员';
   const fields=(createAgency?agencyField('机构名称','agency','','maxlength="100" required')+'<label>服务品类<select name="category" required><option value="">请选择</option><option>食品</option><option>日用</option></select></label>':'<p>机构名称 '+esc(agencyManagedIdentity().category+'-'+agencyManagedIdentity().agency)+'</p>')
     +agencyField('机构管理员姓名','name','','maxlength="30" required')
-    +agencyField('机构管理员手机号','phone','','type="tel" inputmode="numeric" maxlength="11" required');
+    +agencyField('机构管理员手机号','phone','','type="tel" inputmode="numeric" maxlength="11" required')+agencyAuthorizationField(null,createAgency);
   document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-admin-title" style="width:520px"><div class="dialoghead"><h2 id="agency-admin-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyAdmin(event,'+createAgency+')"><div class="dialogbody">'+fields+'<p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">保存</button></div></form></section></div>';
 }
-function saveAgencyAdmin(event,createAgency){
+async function saveAgencyAdmin(event,createAgency){
   event.preventDefault();
   const identity=agencyManager();
-  if(agencyPage!=='permissions'||identity?.member.role!=='platform')return;
+  const fromManagement=createAgency&&portalMode==='business'&&view==='inspection-agencies';
+  if(!fromManagement&&(agencyPage!=='permissions'||identity?.member.role!=='platform'))return;
   const form=event.currentTarget,data=new FormData(form),error=form.querySelector('.error');
   const agency=createAgency?String(data.get('agency')||'').trim():identity.agency;
   const name=String(data.get('name')||'').trim(),phone=String(data.get('phone')||'').trim();
-  if(createAgency&&(!agency||agency.length>100||agency in agencyDirectory)){
+  if(createAgency&&(!agency||agency.length>100||(!Object.hasOwn(agencyDirectory,agency)&&agency in agencyDirectory))){
     error.textContent='请填写有效且未登记的机构名称';return;
   }
   if(!name||name.length>30||!/^1\d{10}$/.test(phone)){
     error.textContent='请填写管理员姓名和有效的 11 位手机号';return;
   }
-  if(findAgencyAccount(phone)){error.textContent='该手机号已登记，请检查成员状态';return;}
+  if(agencyMemberPhoneTaken(phone)){error.textContent='该手机号已登记，请检查成员状态';return;}
   const category=createAgency?String(data.get('category')||''):identity.category;
   if(!['食品','日用'].includes(category)){error.textContent='请选择服务品类';return;}
+  const registered=()=>{
+    const existing=agencyDirectory[agency];
+    return !!existing&&(existing.categories?.includes(category)||existing.members.some(member=>agencyMemberCategory(agency,member)===category));
+  };
+  if(createAgency&&registered()){error.textContent='该机构已登记此服务品类';return;}
+  let authorizationImage;
+  const file=data.get('authorizationImage');
+  if(createAgency||file?.size){
+    authorizationImage=await uploadAgencyAuthorization(form,file);
+    if(!authorizationImage)return;
+    if(!form.isConnected||(createAgency&&registered())||(!createAgency&&agencyDirectory[agency]!==identity.config)||agencyMemberPhoneTaken(phone)){
+      discardAgencyAuthorization(authorizationImage);
+      error.textContent='机构或手机号已登记，请重新检查';return;
+    }
+  }
   const admin={phone,name,role:'admin',rights:[],category,status:'active'};
-  if(createAgency)agencyDirectory[agency]={members:[admin],projects:[],permissionLayout:3,categories:[category]};
-  else identity.config.members.push(admin);
+  const previousConfig=agencyDirectory[agency];
+  if(createAgency){
+    const current=previousConfig||{members:[],projects:[],permissionLayout:3};
+    const categories=previousConfig?agencyProjectCategories(agency):[];
+    agencyDirectory[agency]={...current,members:[...current.members,admin],categories:[...new Set([...categories,category])],
+      authorizationImages:{...current.authorizationImages,[category]:authorizationImage}};
+  }
+  else identity.config.members.push({...admin,authorizationImage});
   if(!persistAgencyDirectory()){
-    if(createAgency)delete agencyDirectory[agency];else identity.config.members.pop();
+    if(createAgency){
+      if(previousConfig)agencyDirectory[agency]=previousConfig;else delete agencyDirectory[agency];
+      discardAgencyAuthorization(authorizationImage);
+    }else{identity.config.members.pop();discardAgencyAuthorization(authorizationImage);}
     return;
   }
-  selectedAgency=agency;selectedCategory=category;
-  showAgencyPermissions();
+  if(fromManagement)showInspectionAgencies(category);
+  else{selectedAgency=agency;selectedCategory=category;showAgencyPermissions();}
   toast(createAgency?'机构及管理员已新增':'机构管理员已新增');
 }
-function saveAgencyMember(event){
+async function saveAgencyMember(event){
   event.preventDefault();
   const identity=agencyManager();if(!identity)return;
   const form=event.currentTarget,data=new FormData(form),error=form.querySelector('.error');
   const phone=String(data.get('phone')||'').trim(),name=String(data.get('name')||'').trim(),role=data.get('role');
   if(!/^1\d{10}$/.test(phone)||!name){error.textContent='请填写姓名和有效的11位手机号';return;}
-  const existing=findAgencyAccount(phone);
-  if(existing?.member.status==='deleted'){error.textContent='该成员已删除，请先恢复';return;}
-  const isEditing=form.elements.phone.readOnly;
+  const originalMember=String(data.get('originalMember')||'');
+  const isEditing=!!originalMember;
+  const findOriginal=()=>identity.config.members.find(item=>agencyMemberKey(item)===originalMember);
+  const original=isEditing?findOriginal():null;
+  const existing=original?{agency:identity.agency,member:original}:null;
+  if(existing?.member.status==='deleted'){error.textContent='该成员已删除，请重新打开';return;}
   if(!agencyAllowed('permissions:saveMember')||!agencyAllowed(isEditing?'permissions:editMember':'permissions:addMember'))return;
-  if(existing&&(!isEditing||existing.agency!==identity.agency||(existing.member.category&&existing.member.category!==identity.category)||existing.member.role==='admin')){
+  if(existing&&(!isEditing||existing.agency!==identity.agency||agencyMemberCategory(existing.agency,existing.member)!==identity.category||existing.member.role==='admin')){
     error.textContent='该手机号已获授权';return;
   }
+  if((isEditing&&!existing)||existing?.member.pendingApproval){error.textContent='成员状态已变化，请重新打开';return;}
+  if(agencyEnabledPhoneTaken(phone,original)){error.textContent=duplicateAgencyMemberPhoneMessage;return;}
   if(!['member','subadmin'].includes(role)||identity.member.role==='subadmin'&&(role!=='member'||existing?.member.role==='subadmin')){
     error.textContent='当前账号无权分配此角色';return;
   }
@@ -422,14 +541,33 @@ function saveAgencyMember(event){
   if((roleId&&(!binding||!binding.rights.every(agencyGranted)))||(!roleId&&(!existing||existing.member.roleId))){
     error.textContent='请选择可分配的权限角色';return;
   }
-  const next={phone,name,role,category:binding?identity.category:existing?.member.category??identity.category,roleId,rights:binding?[]:existing?.member.rights||[],status:'active'};
+  const oldImage=original?.authorizationImage,file=data.get('authorizationImage');
+  const fieldsUnchanged=original&&name===original.name&&phone===original.phone&&role===original.role&&roleId===(original.roleId||'');
+  if(fieldsUnchanged&&!file?.size){toast('成员信息未变更');return;}
+  const authorizationImage=await uploadAgencyAuthorization(form,file,oldImage);
+  if(!authorizationImage)return;
+  const latest=isEditing?findOriginal():null;
+  if(!form.isConnected||agencyDirectory[identity.agency]!==identity.config||latest!==original||latest?.pendingApproval||latest?.status==='deleted'){
+    discardAgencyAuthorization(authorizationImage,oldImage);return;
+  }
+  if(agencyEnabledPhoneTaken(phone,original)){
+    discardAgencyAuthorization(authorizationImage,oldImage);error.textContent=duplicateAgencyMemberPhoneMessage;return;
+  }
+  const change={phone,name,role,category:identity.category,roleId,
+    rights:binding?[]:existing?.member.rights||[],authorizationImage};
+  if(fieldsUnchanged&&authorizationImage===oldImage){
+    toast('成员信息未变更');return;
+  }
+  const next={...(original||{...change,id:'member-'+newReportId(),status:'pending'}),pendingApproval:change,reviewStatus:'pending'};
   const config=identity.config,previous=config.members;
-  config.members=existing?previous.map(member=>member.phone===phone?next:member):[...previous,next];
-  if(!persistAgencyDirectory()){config.members=previous;return;}
-  showAgencyPermissions(phone);toast('成员权限已保存');
+  config.members=existing?previous.map(member=>member===existing.member?next:member):[...previous,next];
+  if(!persistAgencyDirectory()){
+    config.members=previous;discardAgencyAuthorization(authorizationImage,oldImage);return;
+  }
+  showAgencyPermissions();toast('成员信息已提交审核');
 }
 
-let agencyProjectQuery='';
+let agencyProjectFilters={name:'',method:'',status:''};
 let agencyProjectTab='all';
 const agencyProjectTabs=[['all','全部'],['pending','待审核'],['rejected','审核不通过']];
 function agencyProjectStatusTabs(active,onClick,countFor,tabs=agencyProjectTabs){
@@ -459,7 +597,12 @@ function showAgencyProjects(){
   const identity=agencyManagedIdentity();
   if(portalMode!=='agency'||!identity||!agencyAllowed('projects'))return;
   const {agency,config}=identity;
-  const rowsFor=tab=>agencyProjectListRows(agency,config,tab).filter(({project,base})=>!base?.deletedAt&&agencyProjectCategory(agency,project)===identity.category&&project.name.toLowerCase().includes(agencyProjectQuery.toLowerCase()));
+  const {name,method,status}=agencyProjectFilters;
+  const rowsFor=tab=>agencyProjectListRows(agency,config,tab).filter(({project,base})=>
+    !base?.deletedAt&&agencyProjectCategory(agency,project)===identity.category
+    &&(!name||String(project.name||'').toLowerCase().includes(name.toLowerCase()))
+    &&(!method||String(project.method||'').toLowerCase().includes(method.toLowerCase()))
+    &&(!status||agencyProjectStatusLabel(project)===status));
   const tools=(agencyAllowed('projects:addProject')?'<button class="primary" type="button" onclick="openAgencyProjectEditor()">新增项目</button>':'')
     +(agencyAllowed('projects:importProject')?'<button type="button" onclick="openAgencyProjectImport()">批量导入项目</button>':'');
   const tabs=agencyProjectStatusTabs(agencyProjectTab,'showAgencyProjectStatus',tab=>rowsFor(tab).length);
@@ -471,16 +614,20 @@ function showAgencyProjects(){
     const remove=agencyAllowed('projects:deleteProject')&&agencyProjectCanDelete(base,config)?'<button class="link" type="button" data-id="'+id+'" onclick="openAgencyProjectDelete(this.dataset.id)">删除</button>':'';
     return '<div class="actions project-review-actions">'+edit+remove+'</div>';
   },false,agencyProjectTab);
-  renderAgencyPage('projects','<h1>机构项目</h1>'+agencyScopeHTML(identity)+'<form class="project-management-filters" onsubmit="searchAgencyProjects(event)"><label>项目名称<input name="projectName" value="'+esc(agencyProjectQuery)+'" placeholder="输入项目名称"></label><button class="primary">查询</button><button type="button" onclick="resetAgencyProjectSearch()">重置</button></form><div class="toolbar">'+tools+'</div><div class="tabs">'+tabs+'</div>'+table+page.footer);
+  renderAgencyPage('projects','<h1>机构项目</h1>'+agencyScopeHTML(identity)+'<form class="project-management-filters" onsubmit="searchAgencyProjects(event)"><label>项目名称<input name="projectName" value="'+esc(name)+'" placeholder="输入项目名称"></label><label>检测方法<input name="method" value="'+esc(method)+'" placeholder="输入检测方法"></label><label>状态<select name="status">'+opts(['启用','禁用'],status,'全部状态')+'</select></label><button class="primary">查询</button><button type="button" onclick="resetAgencyProjectSearch()">重置</button>'+(tools?'<div class="agency-project-filter-actions">'+tools+'</div>':'')+'</form><div class="tabs">'+tabs+'</div>'+table+page.footer);
 }
 function searchAgencyProjects(event){
   event.preventDefault();
-  agencyProjectQuery=String(new FormData(event.currentTarget).get('projectName')||'').trim();
+  const data=new FormData(event.currentTarget);
+  agencyProjectFilters={name:String(data.get('projectName')||'').trim(),method:String(data.get('method')||'').trim(),status:String(data.get('status')||'')};
   resetManagementPage('agencyProjects');
   showAgencyProjects();
 }
+function clearAgencyProjectFilters(){
+  agencyProjectFilters={name:'',method:'',status:''};
+}
 function resetAgencyProjectSearch(){
-  agencyProjectQuery='';resetManagementPage('agencyProjects');showAgencyProjects();
+  clearAgencyProjectFilters();resetManagementPage('agencyProjects');showAgencyProjects();
 }
 function agencyProjectPageIdentity(permission){
   const identity=agencyManagedIdentity();
@@ -526,7 +673,7 @@ function agencyCatalogFieldsHTML(agency,project,category){
     const suggestions=key==='name'?' list="agency-catalog-names" oninput="matchAgencyCatalogProject(this)"':'';
     return [key,caption+'<input id="'+id+'" name="'+key+'" style="width:100%" maxlength="'+rule+'" value="'+esc(value)+'"'+(mandatory?' required':'') +suggestions+'>'];
   }));
-  return fields.name+fields['item-type']+fields.method+fields.source+'<datalist id="agency-catalog-names">'+REFERENCE_PROJECTS.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'
+  return fields.name+fields.method+fields.source+fields['item-type']+'<datalist id="agency-catalog-names">'+REFERENCE_PROJECTS.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'
     +'<label class="label" for="agency-catalog-public"><span class="required-star" aria-hidden="true">*</span>机构公开价（元）</label><input id="agency-catalog-public" name="publicPrice" type="number" min="0.01" step="0.01" required style="width:100%" value="'+esc(project?.publicPrice??'')+'" oninput="updateAgencyCatalogQuote(this.form)">'
     +'<label class="label" for="agency-catalog-fixed"><span class="required-star" aria-hidden="true">*</span>是否为固定单价</label><select id="agency-catalog-fixed" name="fixedPrice" style="width:100%" required onchange="updateAgencyCatalogQuote(this.form)"><option value="">请选择</option>'+['是','否'].map(value=>'<option'+(fixedPrice===value?' selected':'')+'>'+value+'</option>').join('')+'</select>'
     +'<label class="label" for="agency-catalog-price">机构参考报价（元）</label><input id="agency-catalog-price" name="price" type="number" min="0" step="0.01" style="width:100%" value="'+esc(price==null?'':Number(price).toFixed(2))+'"'+(special?' required':' readonly')+' oninput="updateAgencyCatalogQuote(this.form)">'
@@ -640,12 +787,14 @@ function writeAgencyProjectData(config,projects,flows){
   config.projects=previousProjects;config.projectApprovals=previousFlows;
   return false;
 }
-function agencyProjectConflictKeys(config,excludedId){
+function agencyProjectConflictKeys(agency,category,excludedId){
+  const config=agencyDirectory[agency];
+  const isInCategory=project=>agencyProjectCategory(agency,project)===category;
   const deletedIds=new Set(config.projects.filter(project=>project.deletedAt).map(project=>project.id));
-  const projects=config.projects.filter(project=>project.id!==excludedId&&!deletedIds.has(project.id));
+  const projects=config.projects.filter(project=>project.id!==excludedId&&!deletedIds.has(project.id)&&isInCategory(project));
   const pending=agencyProjectFlows(config)
     .filter(flow=>flow.projectId!==excludedId&&flow.status==='pending'&&!deletedIds.has(flow.projectId))
-    .map(flow=>flow.project);
+    .map(flow=>flow.project).filter(isInCategory);
   return new Set([...projects,...pending].map(agencyProjectKey));
 }
 function saveAgencyProject(event){
@@ -660,7 +809,7 @@ function saveAgencyProject(event){
   if(agencyProjectLocked(current,config)){error.textContent='该项目已有待审核审批流';return;}
   const project=readAgencyCatalogFields(form,error,agency,identity.category);if(!project)return;
   project.category=identity.category;
-  if(agencyProjectConflictKeys(config,id).has(agencyProjectKey(project))){
+  if(agencyProjectConflictKeys(agency,identity.category,id).has(agencyProjectKey(project))){
     error.textContent=agencyProjectDuplicateMessage;return;
   }
   if(current&&current.reviewStatus==='approved'&&Object.keys(project).every(key=>(current[key]??'')===project[key])){
@@ -749,7 +898,7 @@ async function importAgencyProjects(event){
     const active=agencyProjectPageIdentity('importProject');
     if(!form.isConnected||active?.member!==identity.member||(active.agency!==identity.agency||active.category!==identity.category))return;
     const {agency,config}=identity;
-    const known=agencyProjectConflictKeys(config);
+    const known=agencyProjectConflictKeys(agency,identity.category);
     for(const {project,line,file} of rows){
       const key=agencyProjectKey(project);
       if(known.has(key))throw Error(file+' 第 '+line+' 行：'+agencyProjectDuplicateMessage);
@@ -780,6 +929,7 @@ let agencyManagementSource='';
 let agencyManagementMethod='';
 let agencyManagementName='';
 let agencyManagementAgency='';
+let agencyManagementStatus='';
 function showAgencyProjectManagement(tab='all'){
   discardPendingSubtasks();clearDetailImageThumbnails();closeModal();
   portalMode='business';view='agency-project-management';currentId='';
@@ -794,20 +944,25 @@ function filterAgencyProjectManagement(event){
   agencyManagementAgency=String(data.get('agency')||'');
   agencyManagementSource=String(data.get('source')||'');
   agencyManagementMethod=String(data.get('method')||'').trim();
+  if(agencyManagementTab==='all')agencyManagementStatus=String(data.get('status')||'');
   resetManagementPage('agencyManagement');
   renderAgencyProjectManagement();
 }
 function resetAgencyProjectManagement(){
-  agencyManagementName='';agencyManagementAgency='';agencyManagementSource='';agencyManagementMethod='';resetManagementPage('agencyManagement');
+  agencyManagementName='';agencyManagementAgency='';agencyManagementSource='';agencyManagementMethod='';agencyManagementStatus='';resetManagementPage('agencyManagement');
   renderAgencyProjectManagement();
+}
+function agencyProjectStatusLabel(project){
+  if(project.deletedAt)return '已删除';
+  return (project.enabled??(project.reviewStatus==='approved'))?'启用':'禁用';
 }
 function agencyProjectColumns(management=false,tab='all'){
   return [
     ['检测机构',(p,agency)=>agencyProjectAgencyLabel(agency,p)],
     ['项目名称',p=>p.name],
-    ['项目类型',p=>p.itemType],
     ['检测方法',p=>p.method],
     ['项目来源',p=>p.contractSource],
+    ['项目类型',p=>p.itemType],
     ['机构公开价（元）',p=>p.publicPrice==null?'':Number(p.publicPrice).toFixed(2)],
     ['是否为固定单价',p=>p.fixedPrice],
     ['机构参考报价（元）',p=>p.price==null?'':Number(p.price).toFixed(2)],
@@ -819,7 +974,7 @@ function agencyProjectColumns(management=false,tab='all'){
     ['检测周期（天）',p=>p.cycleDays],
     ['项目备注',p=>p.remark],
     ...(!management?[['检测类型',p=>p.detectionType]]:[]),
-    ...(!management||tab==='all'?[[management?'状态':'启用状态',p=>p.deletedAt?'已删除':(p.enabled??(p.reviewStatus==='approved'))?'启用':'禁用']]:[]),
+    ...(!management||tab==='all'?[[management?'状态':'启用状态',agencyProjectStatusLabel]]:[]),
     ...(tab==='all'?[]:[['审核状态',agencyProjectReviewLabel]]),
     ...(tab==='all'?[['创建人',p=>p.createdBy]]:[['提交人',p=>p.submittedBy],['审核人',p=>p.reviewedBy]]),
     ['创建时间',p=>formatDetailUpdateTime(p.createdAt).slice(0,16)],
@@ -861,6 +1016,7 @@ function renderAgencyProjectManagement(){
   const rowsFor=tab=>(tab==='all'?allProjects:agencies.flatMap(agency=>agencyProjectListRows(agency,agencyDirectory[agency],tab)))
     .filter(({agency,project})=>(!agencyManagementAgency||agencyProjectAgencyLabel(agency,project)===agencyManagementAgency)
       && (!keyword||project.name.toLowerCase().includes(keyword))
+      && (tab!=='all'||!agencyManagementStatus||agencyProjectStatusLabel(project)===agencyManagementStatus)
       && (!agencyManagementSource||project.contractSource===agencyManagementSource)
       && (!agencyManagementMethod||String(project.method||'').toLowerCase().includes(agencyManagementMethod.toLowerCase())));
   const page=managementPage(rowsFor(agencyManagementTab),'agencyManagement',renderAgencyProjectManagement);
@@ -880,10 +1036,12 @@ function renderAgencyProjectManagement(){
   const options=agencyNames.map(agency=>'<option value="'+esc(agency)+'"'+(agency===agencyManagementAgency?' selected':'')+'>'+esc(agency)+'</option>').join('');
   const tabs=agencyProjectStatusTabs(agencyManagementTab,'showAgencyProjectManagement',tab=>rowsFor(tab).length,agencyManagementTabs);
   const sourceOptions=agencyProjectSources.map(value=>'<option value="'+value+'"'+(value===agencyManagementSource?' selected':'')+'>'+value+'</option>').join('');
+  const statusFilter=agencyManagementTab==='all'
+    ?'<label>状态<select name="status">'+opts(['启用','禁用','已删除'],agencyManagementStatus,'全部状态')+'</select></label>':'';
   const reviewButtons=agencyManagementTab==='pending'?'<button class="primary" type="submit" value="approved">批量审核通过</button><button type="submit" value="rejected">批量审核不通过</button>':'';
   const sourceBatchButton=agencyManagementTab==='all'?'<button type="button" onclick="openAgencySourceEditor(selectedAgencyManagementProjects(this.form))">批量调整项目来源</button>':'';
   const reviewTable='<form onsubmit="reviewAgencyProjectsBatch(event)"><div class="toolbar"><label><input type="checkbox" onchange="selectAgencyProjectReviews(this)">全选当前页</label>'+reviewButtons+sourceBatchButton+'<button type="button" onclick="exportAgencyManagementProjects(this.form)">批量导出</button><span class="error" role="alert"></span></div>'+table+'</form>';
-  document.getElementById('app').innerHTML='<h1>机构项目管理</h1><form class="project-management-filters" onsubmit="filterAgencyProjectManagement(event)"><label>项目名称<input name="projectName" value="'+esc(agencyManagementName)+'" placeholder="输入项目名称"></label><label>检测机构<select name="agency"><option value="">全部机构</option>'+options+'</select></label><label>项目来源<select name="source"><option value="">全部来源</option>'+sourceOptions+'</select></label><label>检测方法<input name="method" value="'+esc(agencyManagementMethod)+'" placeholder="输入检测方法"></label><button class="primary">查询</button><button type="button" onclick="resetAgencyProjectManagement()">重置</button></form><div class="tabs">'+tabs+'</div>'+reviewTable+page.footer;
+  document.getElementById('app').innerHTML='<h1>机构项目管理</h1><form class="project-management-filters" onsubmit="filterAgencyProjectManagement(event)"><label>项目名称<input name="projectName" value="'+esc(agencyManagementName)+'" placeholder="输入项目名称"></label><label>检测机构<select name="agency"><option value="">全部机构</option>'+options+'</select></label><label>项目来源<select name="source"><option value="">全部来源</option>'+sourceOptions+'</select></label><label>检测方法<input name="method" value="'+esc(agencyManagementMethod)+'" placeholder="输入检测方法"></label>'+statusFilter+'<button class="primary">查询</button><button type="button" onclick="resetAgencyProjectManagement()">重置</button></form><div class="tabs">'+tabs+'</div>'+reviewTable+page.footer;
 }
 function selectAgencyProjectReviews(input){
   for(const checkbox of input.form.querySelectorAll('[name="reviewProject"]'))checkbox.checked=input.checked;
@@ -1053,6 +1211,6 @@ window.addEventListener('storage',event=>{
     if(!latest||typeof latest!=='object'||Array.isArray(latest))return;
     agencyDirectory=latest;
   }catch(error){return;}
-  if(portalMode==='agency'&&agencyPhone&&findAgencyAccount(agencyPhone)?.member.status==='deleted')logoutAgency();
+  if(portalMode==='agency'&&agencyPhone&&!agencyIdentity())logoutAgency();
 });
 syncPortalNavigation();
