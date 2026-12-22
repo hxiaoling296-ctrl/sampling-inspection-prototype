@@ -32,10 +32,14 @@ const FOOD_AGENCY_NUMBER_OVERRIDES={'广州检验检测认证集团有限公司'
 let dispatchCounters={};
 function taskNumberDate(value){const date=new Date(value);if(Number.isNaN(date.getTime()))return '';return String(date.getFullYear())+String(date.getMonth()+1).padStart(2,'0')+String(date.getDate()).padStart(2,'0');}
 function taskCreationNumberDate(t,dispatchAt){const stored=taskNumberDate(t.createdAt);if(stored)return stored;const previous=/^(?:SP|RY)(\d{8})\d{6}$/.exec(t.id||'');return previous?.[1]||taskNumberDate(dispatchAt);}
+function agencyNumberCode(agency,category){
+  if(category==='SP'&&Object.hasOwn(FOOD_AGENCY_NUMBER_OVERRIDES,agency))return FOOD_AGENCY_NUMBER_OVERRIDES[agency];
+  return Object.hasOwn(AGENCY_NUMBER_CODES,agency)?AGENCY_NUMBER_CODES[agency]:'';
+}
 function dispatchNumberPrefix(t,agency,dispatchAt){
   const type=TASK_TYPE_NUMBER_CODES[t.taskType];
   const category=/^sp/i.test(t.code)?'SP':/^ry/i.test(t.code)?'RY':'';
-  const institution=category==='SP'&&FOOD_AGENCY_NUMBER_OVERRIDES[agency]||AGENCY_NUMBER_CODES[agency];
+  const institution=agencyNumberCode(agency,category);
   if(!type)throw Error('请先选择任务类型');
   if(!category)throw Error('商品编码须以 SP 或 ry 开头');
   if(!agencyAllowedForTask(t,agency))throw Error('请选择该商品类目对应的抽检机构');
