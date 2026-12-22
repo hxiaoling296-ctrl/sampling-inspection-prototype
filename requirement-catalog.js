@@ -131,7 +131,7 @@ function renderRequirementCatalog(){
       +requirementButton('删除项目','openRequirementDelete(this.dataset.category,Number(this.dataset.index))',node.id,index);
     return '<tr>'+data.map(value=>'<td>'+esc(value||'')+'</td>').join('')+'<td><div class="actions project-review-actions">'+actions+'</div></td></tr>';
   }).join('');
-  const headings=['检测项目','项目分类','项目类型','检测类型','检测方法','判定依据/限制','备注','操作'];
+  const headings=['检测项目','项目分类','项目类型','检测类型','检测方法','判定依据/限制','项目备注','操作'];
   const tabs=['食品','日用'].map(category=>'<button type="button" class="'+(category===requirementCategory?'selected':'')+'" data-category="'+category+'" onclick="showRequirementCatalog(this.dataset.category)">'+category+'</button>').join('');
   const toolbar='<div class="requirement-panel-head"><h2>'+esc(selected?selected.path.join(' / '):'检测项目')+'</h2>'+(node?'<button type="button" class="primary" data-category="'+esc(node.id)+'" onclick="openRequirementProject(this.dataset.category)">新增项目</button>':'')+'</div>';
   const table='<div class="tablewrap"><table class="project-management-table"><thead><tr>'+headings.map(label=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'+(rows||'<tr><td class="empty" colspan="8">'+(node?'该类目暂无检测项目':'请选择类目')+'</td></tr>')+'</tbody></table></div>';
@@ -152,7 +152,7 @@ function openRequirementCategory(id,add,sibling=false){
   const node=entry?.node;
   const context=entry?'<p>'+esc(entry.path.join(' / '))+'</p>':'';
   const note=add&&!sibling&&node?.projects.length?'<p>新分类会复制上一级的 '+node.projects.length+' 个检测项目。</p>':'';
-  requirementDialog(add?(sibling?'新增同级类目':id?'新增下级类目':'新增一级类目'):'编辑分类',context+note+'<input type="hidden" name="id" value="'+esc(id)+'"><label class="label">分类名称<input name="name" maxlength="50" required value="'+esc(add?'':node.name)+'"></label>','saveRequirementCategory(event,'+add+','+sibling+')');
+  requirementDialog(add?(sibling?'新增同级类目':id?'新增下级类目':'新增一级类目'):'编辑分类',context+note+'<input type="hidden" name="id" value="'+esc(id)+'"><label class="label"><span class="required-star" aria-hidden="true">*</span>分类名称<input name="name" maxlength="50" required value="'+esc(add?'':node.name)+'"></label>','saveRequirementCategory(event,'+add+','+sibling+')');
 }
 function saveRequirementCategory(event,add,sibling=false){
   event.preventDefault();
@@ -188,7 +188,7 @@ function openRequirementProject(id,index=-1){
     +select('项目分类','group',p.group||'国抽项',Object.entries(PROJECT_GROUP_LABELS),true)
     +select('项目类型','itemType',p.itemType||'',[['','请选择'],['单项','单项'],['套餐','套餐']])
     +select('检测类型','detectionType',detectionType,detectionTypes.map(type=>[type,type]),true)
-    +input('检测方法','method',p.method,35,true)+input('判定依据/限制','limit',p.limit,100)+input('备注','remark',p.remark,100,requirementProjectNeedsRemark(detectionType))+'</div>','saveRequirementProject(event)');
+    +input('检测方法','method',p.method,35,true)+input('判定依据/限制','limit',p.limit,100)+input('项目备注','remark',p.remark,100,requirementProjectNeedsRemark(detectionType))+'</div>','saveRequirementProject(event)');
 }
 function updateRequirementRemark(select){
   const remark=select.form.elements.remark;
@@ -204,7 +204,7 @@ function saveRequirementProject(event){
   if(!requirementLeaf(entry?.node)||!Number.isInteger(index)||index< -1||index>=entry.node.projects.length)return;
   const values=Object.fromEntries(['name','group','itemType','detectionType','method','limit','remark'].map(key=>[key,String(data.get(key)||'').trim()]));
   if(!values.name||!values.method){error.textContent='请填写检测项目和检测方法';return;}
-  if(requirementProjectNeedsRemark(values.detectionType)&&!values.remark){error.textContent=values.detectionType+'必须填写备注';return;}
+  if(requirementProjectNeedsRemark(values.detectionType)&&!values.remark){error.textContent=values.detectionType+'必须填写项目备注';return;}
   if(values.name.length>35||values.method.length>35||values.limit.length>100||values.remark.length>100){error.textContent='请按字段字数限制填写检测项目';return;}
   if(!Object.hasOwn(PROJECT_GROUP_LABELS,values.group)||!['','单项','套餐'].includes(values.itemType)||!['固定项','选做项','待定项'].includes(values.detectionType)){error.textContent='请选择有效的项目分类和类型';return;}
   const projects=entry.node.projects;

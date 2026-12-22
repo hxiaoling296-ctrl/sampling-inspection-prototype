@@ -318,7 +318,7 @@ function logoutAgency(){
   showAgencyLogin();
 }
 function agencyField(label,name,value='',extra=''){
-  return '<label>'+label+'<input name="'+name+'" value="'+esc(value)+'" '+extra+'></label>';
+  return '<label>'+(/\brequired\b/.test(extra)?'<span class="required-star" aria-hidden="true">*</span>':'')+label+'<input name="'+name+'" value="'+esc(value)+'" '+extra+'></label>';
 }
 const managementPages=new Map();
 function resetManagementPage(key){
@@ -370,7 +370,7 @@ function showAgencyPermissions(selectedMember=''){
   }).join('');
   const roleOptions=Object.entries(agencyRoleNames).filter(([id])=>id==='member'||id==='subadmin'&&(platform||member.role==='admin')).map(([id,label])=>'<option value="'+id+'" '+(chosen?.role===id?'selected':'')+'>'+label+'</option>').join('');
   const roleOptionsHTML=assignableRoles.map(role=>'<option value="'+esc(role.id)+'"'+(chosen?.roleId===role.id?' selected':'')+'>'+esc(role.name)+'</option>').join('');
-  const binding='<label>权限角色<select name="roleId" '+(chosen&&!chosen.roleId?'':'required')+'>'+((chosen&&!chosen.roleId)?'<option value="">沿用原有权限</option>':'<option value="">请选择角色</option>')+roleOptionsHTML+'</select></label>';
+  const binding='<label>'+((chosen&&!chosen.roleId)?'':'<span class="required-star" aria-hidden="true">*</span>')+'权限角色<select name="roleId" '+(chosen&&!chosen.roleId?'':'required')+'>'+((chosen&&!chosen.roleId)?'<option value="">沿用原有权限</option>':'<option value="">请选择角色</option>')+roleOptionsHTML+'</select></label>';
   const systemRoleRow='<tr><td>'+systemAgencyRole.name+'</td><td>全部页面及操作权限</td></tr>';
   const roleRows=roles.map(role=>{
     const id=esc(role.id),bound=config.members.some(item=>item.roleId===role.id||item.pendingApproval?.roleId===role.id);
@@ -458,7 +458,7 @@ function confirmAgencyRoleDelete(id){
 function openAgencyAdminEditor(createAgency){
   if(!(createAgency&&portalMode==='business'&&view==='inspection-agencies')&&(agencyPage!=='permissions'||agencyManager()?.member.role!=='platform'))return;
   const title=createAgency?'新增机构':'新增机构管理员';
-  const fields=(createAgency?agencyField('机构名称','agency','','maxlength="100" required')+'<label>服务品类<select name="category" required><option value="">请选择</option><option>食品</option><option>日用</option></select></label>':'<p>机构名称 '+esc(agencyManagedIdentity().category+'-'+agencyManagedIdentity().agency)+'</p>')
+  const fields=(createAgency?agencyField('机构名称','agency','','maxlength="100" required')+'<label><span class="required-star" aria-hidden="true">*</span>服务品类<select name="category" required><option value="">请选择</option><option>食品</option><option>日用</option></select></label>':'<p>机构名称 '+esc(agencyManagedIdentity().category+'-'+agencyManagedIdentity().agency)+'</p>')
     +agencyField('机构管理员姓名','name','','maxlength="30" required')
     +agencyField('机构管理员手机号','phone','','type="tel" inputmode="numeric" maxlength="11" required')+agencyAuthorizationField(null,createAgency);
   document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-admin-title" style="width:520px"><div class="dialoghead"><h2 id="agency-admin-title">'+title+'</h2><button type="button" aria-label="关闭弹窗" onclick="closeModal()">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyAdmin(event,'+createAgency+')"><div class="dialogbody">'+fields+'<p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">保存</button></div></form></section></div>';
@@ -676,7 +676,7 @@ function agencyCatalogFieldsHTML(agency,project,category){
   return fields.name+fields.method+fields.source+fields['item-type']+'<datalist id="agency-catalog-names">'+REFERENCE_PROJECTS.map(item=>'<option value="'+esc(item.name)+'"></option>').join('')+'</datalist>'
     +'<label class="label" for="agency-catalog-public"><span class="required-star" aria-hidden="true">*</span>机构公开价（元）</label><input id="agency-catalog-public" name="publicPrice" type="number" min="0.01" step="0.01" required style="width:100%" value="'+esc(project?.publicPrice??'')+'" oninput="updateAgencyCatalogQuote(this.form)">'
     +'<label class="label" for="agency-catalog-fixed"><span class="required-star" aria-hidden="true">*</span>是否为固定单价</label><select id="agency-catalog-fixed" name="fixedPrice" style="width:100%" required onchange="updateAgencyCatalogQuote(this.form)"><option value="">请选择</option>'+['是','否'].map(value=>'<option'+(fixedPrice===value?' selected':'')+'>'+value+'</option>').join('')+'</select>'
-    +'<label class="label" for="agency-catalog-price">机构参考报价（元）</label><input id="agency-catalog-price" name="price" type="number" min="0" step="0.01" style="width:100%" value="'+esc(price==null?'':Number(price).toFixed(2))+'"'+(special?' required':' readonly')+' oninput="updateAgencyCatalogQuote(this.form)">'
+    +'<label class="label" for="agency-catalog-price"><span class="required-star" aria-hidden="true"'+(special?'':' hidden')+'>*</span>机构参考报价（元）</label><input id="agency-catalog-price" name="price" type="number" min="0" step="0.01" style="width:100%" value="'+esc(price==null?'':Number(price).toFixed(2))+'"'+(special?' required':' readonly')+' oninput="updateAgencyCatalogQuote(this.form)">'
     +'<label class="label" for="agency-catalog-formula"><span class="required-star" aria-hidden="true"'+(fixedPrice==='否'?'':' hidden')+'>*</span>项目计算公式</label><input id="agency-catalog-formula" name="formula" maxlength="100" style="width:100%" value="'+esc(project?.calculationFormula||'')+'"'+(fixedPrice==='否'?' required':'')+'>'
     +'<input type="hidden" name="discount" value="'+esc(discount)+'"><label class="project-enable-choice"><input type="checkbox" name="specialQuote" '+(special?'checked':'')+' onchange="updateAgencyCatalogQuote(this.form)"> 特殊报价</label><p>合同折扣 '+esc(agencyCatalogDiscountLabel(discount*10))+'</p><label class="label">实际折扣 <output name="actualDiscount" aria-live="polite">'+esc(agencyCatalogDiscountLabel(actual))+'</output></label>'+fields.limit+'<label class="label" for="agency-catalog-cycle"><span class="required-star" aria-hidden="true">*</span>检测周期（天）</label><input id="agency-catalog-cycle" name="cycleDays" type="number" min="1" step="1" required style="width:100%" value="'+esc(project?.cycleDays??'')+'">'+fields.remark;
 }
@@ -695,6 +695,7 @@ function updateAgencyCatalogQuote(form){
   form.querySelector('label[for="agency-catalog-formula"] .required-star').hidden=!fields.formula.required;
   fields.price.readOnly=!custom;
   fields.price.required=custom;
+  form.querySelector('label[for="agency-catalog-price"] .required-star').hidden=!custom;
   fields.remark.required=custom;
   form.querySelector('label[for="agency-catalog-remark"] .required-star').hidden=!custom;
   const publicPrice=Number(fields.publicPrice.value);
@@ -1090,7 +1091,7 @@ function openAgencySourceEditor(keys){
   const title=rows.length===1?'调整项目来源':'批量调整项目来源';
   const current=rows.length===1?(rows[0].project.contractSource||''):'';
   const options='<option value="" disabled'+(agencyProjectSources.includes(current)?'':' selected')+'>请选择</option>'+agencyProjectSources.map(value=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+value+'</option>').join('');
-  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-source-title" style="width:480px"><div class="dialoghead"><h2 id="agency-source-title">'+title+'</h2><button type="button" onclick="closeModal()" aria-label="关闭弹窗">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyProjectSources(event)"><div class="dialogbody"><p>已选择 '+rows.length+' 个项目</p>'+keys.map(key=>'<input type="hidden" name="project" value="'+esc(key)+'">').join('')+'<label class="label">项目来源<select name="source" required style="width:100%">'+options+'</select></label><p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">保存</button></div></form></section></div>';
+  document.getElementById('modal').innerHTML='<div class="overlay"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="agency-source-title" style="width:480px"><div class="dialoghead"><h2 id="agency-source-title">'+title+'</h2><button type="button" onclick="closeModal()" aria-label="关闭弹窗">×</button></div><form class="agency-project-dialog-form" onsubmit="saveAgencyProjectSources(event)"><div class="dialogbody"><p>已选择 '+rows.length+' 个项目</p>'+keys.map(key=>'<input type="hidden" name="project" value="'+esc(key)+'">').join('')+'<label class="label"><span class="required-star" aria-hidden="true">*</span>项目来源<select name="source" required style="width:100%">'+options+'</select></label><p class="error" role="alert"></p></div><div class="dialogfooter"><button type="button" onclick="closeModal()">取消</button><button class="primary">保存</button></div></form></section></div>';
 }
 function saveAgencyProjectSources(event){
   event.preventDefault();
